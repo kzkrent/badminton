@@ -282,7 +282,9 @@
     "err_empty": "Enter a score or choose a walkover",
     "err_nextPlayed": "The next match already has a result — clear it first",
     "err_notReady": "The opponent isn't known yet",
-    "waiting": "waiting for opponent"
+    "waiting": "waiting for opponent",
+    "hidePlayed": "Hide played matches",
+    "hiddenCount": "hidden: {count}"
   },
   "standings": {
     "title": "Standings",

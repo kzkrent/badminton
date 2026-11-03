@@ -33,6 +33,7 @@ import { ParticipantLabel } from "@/components/ParticipantLabel";
 import { TeamNameEditor } from "@/components/TeamNameEditor";
 import { StatusActions } from "@/components/StatusActions";
 import { MatchResultEditor } from "@/components/MatchResultEditor";
+import { HidePlayedToggle } from "@/components/HidePlayedToggle";
 import { clearResult, saveResult } from "@/app/actions/results";
 
 export default async function ManageTournamentPage({ params }: PageProps<"/[locale]/tournaments/[id]/manage">) {
@@ -88,6 +89,8 @@ export default async function ManageTournamentPage({ params }: PageProps<"/[loca
       });
     }
   }
+
+  const isDecided = (m: Match) => !!m.games?.length || !!m.walkover_winner_id;
 
   let players: Player[] = [];
   if (isDraft) {
@@ -173,9 +176,14 @@ export default async function ManageTournamentPage({ params }: PageProps<"/[loca
       {blocks.length > 0 && (
         <div>
           <h2 className="mb-3 text-lg font-semibold">{tr("title")}</h2>
+          <HidePlayedToggle playedCount={matches.filter(isDecided).length}>
           <div className="space-y-4">
             {blocks.map((b) => (
-              <div key={b.key} className="card overflow-hidden">
+              <div
+                key={b.key}
+                className="card overflow-hidden"
+                data-all-played={b.matches.every(isDecided) ? "" : undefined}
+              >
                 <h3 className="border-b border-border bg-background px-4 py-2 text-sm font-semibold">{b.title}</h3>
                 <div className="divide-y divide-border">
                   {b.matches.map((m) => {
@@ -189,21 +197,23 @@ export default async function ManageTournamentPage({ params }: PageProps<"/[loca
                       );
                     }
                     return (
-                      <MatchResultEditor
-                        key={m.id}
-                        match={m}
-                        home={home}
-                        away={away}
-                        format={b.format(m)}
-                        save={saveResult.bind(null, m.id)}
-                        clear={clearResult.bind(null, m.id)}
-                      />
+                      <div key={m.id} data-played={isDecided(m) ? "" : undefined}>
+                        <MatchResultEditor
+                          match={m}
+                          home={home}
+                          away={away}
+                          format={b.format(m)}
+                          save={saveResult.bind(null, m.id)}
+                          clear={clearResult.bind(null, m.id)}
+                        />
+                      </div>
                     );
                   })}
                 </div>
               </div>
             ))}
           </div>
+          </HidePlayedToggle>
         </div>
       )}
     </section>
