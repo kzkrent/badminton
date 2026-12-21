@@ -21,6 +21,22 @@ export async function addAdmin(_prev: StaffFormState, formData: FormData): Promi
   return { ok: true };
 }
 
+export async function setCanEditPlayers(email: string, _prev: StaffFormState, allowed: boolean): Promise<StaffFormState> {
+  if (!isOwner(await getStaff())) return { error: "forbidden" };
+  const supabase = await createClient();
+  const { error } = await supabase
+    .from("staff")
+    .update({ can_edit_players: allowed })
+    .eq("email", email)
+    .eq("role", "admin")
+    .select("email")
+    .single();
+  if (error) return { error: "generic" };
+
+  revalidatePath("/[locale]/staff", "page");
+  return { ok: true };
+}
+
 export async function removeAdmin(formData: FormData) {
   if (!isOwner(await getStaff())) return;
   const email = String(formData.get("email") ?? "");

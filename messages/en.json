@@ -96,17 +96,20 @@
     "sort_rating_doubles": "Rating: doubles",
     "sort_rating_mixed": "Rating: mixed",
     "sort_club": "Club",
-    "allGenders": "All"
+    "allGenders": "All",
+    "ratingLocked": "Only the owner can change this",
+    "lastEdit": "Last changed: {date}, {email}"
   },
   "staff": {
     "title": "Admins",
-    "hint": "Admins create and run tournaments but cannot change the player database or finished tournaments.",
+    "hint": "Admins create and run tournaments and add players. They can edit player cards only with your permission; starting ratings and deleting players stay with you.",
     "email": "Admin email",
     "add": "Assign",
     "remove": "Remove",
     "empty": "No admins yet.",
     "invalidEmail": "Invalid email",
-    "exists": "This email is already listed"
+    "exists": "This email is already listed",
+    "canEditPlayers": "Can edit players"
   },
   "errors": {
     "forbidden": "Not allowed.",

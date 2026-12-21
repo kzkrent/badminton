@@ -4,6 +4,7 @@ import { getStaff, isOwner, type Staff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { removeAdmin } from "@/app/actions/staff";
 import { AddAdminForm } from "./AddAdminForm";
+import { EditPlayersToggle } from "./EditPlayersToggle";
 
 export default async function StaffPage({ params }: PageProps<"/[locale]/staff">) {
   const { locale } = await params;
@@ -13,7 +14,7 @@ export default async function StaffPage({ params }: PageProps<"/[locale]/staff">
   const t = await getTranslations("staff");
   const tc = await getTranslations("common");
   const supabase = await createClient();
-  const { data } = await supabase.from("staff").select("email, role").order("role").order("email");
+  const { data } = await supabase.from("staff").select("email, role, can_edit_players").order("role").order("email");
   const staff = (data ?? []) as Staff[];
   const admins = staff.filter((s) => s.role === "admin");
 
@@ -32,8 +33,11 @@ export default async function StaffPage({ params }: PageProps<"/[locale]/staff">
             </li>
           ))}
         {admins.map((s) => (
-          <li key={s.email} className="flex items-center justify-between px-4 py-3 text-sm">
-            <span>{s.email}</span>
+          <li key={s.email} className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
+            <div className="min-w-0 space-y-1">
+              <div className="break-words">{s.email}</div>
+              <EditPlayersToggle email={s.email} allowed={s.can_edit_players} />
+            </div>
             <form action={removeAdmin}>
               <input type="hidden" name="email" value={s.email} />
               <button className="btn-danger px-3 py-1">{t("remove")}</button>

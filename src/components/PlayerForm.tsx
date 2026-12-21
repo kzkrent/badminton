@@ -15,9 +15,11 @@ type Props = {
   /** Inline use: called with the created player instead of navigating away. */
   onCreated?: (player: Player) => void;
   defaultGender?: "M" | "F";
+  /** Admins see the starting rating of an existing player but cannot change it. */
+  ratingLocked?: boolean;
 };
 
-export function PlayerForm({ action, player, cancelHref, onCancel, onCreated, defaultGender }: Props) {
+export function PlayerForm({ action, player, cancelHref, onCancel, onCreated, defaultGender, ratingLocked }: Props) {
   const t = useTranslations("players");
   const tc = useTranslations("common");
   const te = useTranslations("errors");
@@ -87,7 +89,16 @@ export function PlayerForm({ action, player, cancelHref, onCancel, onCreated, de
           {fe.gender && <p className="mt-1 text-xs text-danger">{t("required")}</p>}
         </div>
         {field("birth_date", t("birthDate"), { type: "date" })}
-        {field("rating", t("startRating"), { type: "number", step: "1", placeholder: "1500", title: t("startRatingHint") })}
+        <div>
+          {field("rating", t("startRating"), {
+            type: "number",
+            step: "1",
+            placeholder: "1500",
+            title: t("startRatingHint"),
+            disabled: ratingLocked,
+          })}
+          {ratingLocked && <p className="mt-1 text-xs text-muted">{t("ratingLocked")}</p>}
+        </div>
       </div>
 
       {field("club", t("club"))}

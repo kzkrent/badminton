@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { getFormatter, getTranslations, setRequestLocale } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
-import { getStaff, isOwner } from "@/lib/auth";
+import { canEditPlayers, getStaff, isOwner } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { ageOn, fullName, PLAYER_COLUMNS, type Player } from "@/lib/players";
 import { deletePlayer } from "@/app/actions/players";
@@ -13,6 +13,7 @@ import { loadRatings } from "@/lib/rating-data";
 import { RATING_CATEGORIES } from "@/lib/rating";
 import { RatingChart } from "@/components/RatingChart";
 import { formatTournamentDates } from "@/lib/date-format";
+import { LEAGUE_TZ } from "@/lib/dates";
 import { participantName, tournamentName } from "@/lib/tournaments";
 
 export default async function PlayerPage({ params }: PageProps<"/[locale]/players/[id]">) {
@@ -28,7 +29,10 @@ export default async function PlayerPage({ params }: PageProps<"/[locale]/player
   const tc = await getTranslations("common");
   const format = await getFormatter();
   const tt = await getTranslations("tournaments");
-  const owner = isOwner(await getStaff());
+  const staff = await getStaff();
+  const { data: lastEdit } = staff
+    ? await supabase.from("player_edits").select("edited_by, edited_at").eq("player_id", id).maybeSingle()
+    : { data: null };
   const name = fullName(p, locale);
   const { history, total } = await loadPlayerHistory(p.id);
   const tr = await getTranslations("ratings");
@@ -79,17 +83,31 @@ export default async function PlayerPage({ params }: PageProps<"/[locale]/player
           </div>
         )}
 
-        {owner && (
+        {canEditPlayers(staff) && (
           <div className="mt-6 flex gap-3 border-t border-border pt-4">
             <Link href={`/players/${p.id}/edit`} className="btn-secondary">
               {tc("edit")}
             </Link>
-            <form action={deletePlayer.bind(null, p.id)}>
-              <ConfirmButton message={t("deleteConfirm")} className="btn-danger">
-                {tc("delete")}
-              </ConfirmButton>
-            </form>
+            {isOwner(staff) && (
+              <form action={deletePlayer.bind(null, p.id)}>
+                <ConfirmButton message={t("deleteConfirm")} className="btn-danger">
+                  {tc("delete")}
+                </ConfirmButton>
+              </form>
+            )}
           </div>
+        )}
+        {lastEdit && (
+          <p className="mt-4 text-xs break-words text-muted">
+            {t("lastEdit", {
+              date: format.dateTime(new Date(lastEdit.edited_at), {
+                dateStyle: "medium",
+                timeStyle: "short",
+                timeZone: LEAGUE_TZ,
+              }),
+              email: lastEdit.edited_by,
+            })}
+          </p>
         )}
       </div>
 

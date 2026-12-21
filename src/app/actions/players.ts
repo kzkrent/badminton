@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { getLocale } from "next-intl/server";
 import { redirect } from "@/i18n/navigation";
-import { getStaff, isOwner } from "@/lib/auth";
+import { canEditPlayers, getStaff, isOwner } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { PHOTO_BUCKET } from "@/lib/supabase/env";
 import { PLAYER_COLUMNS, type Player } from "@/lib/players";
@@ -38,7 +38,7 @@ function readFields(fd: FormData) {
   };
 }
 
-function validate(fields: ReturnType<typeof readFields>): PlayerFormState | null {
+function validate(fields: Pick<ReturnType<typeof readFields>, "first_name_ru" | "gender">): PlayerFormState | null {
   const fieldErrors: PlayerFormState["fieldErrors"] = {};
   if (!fields.first_name_ru) fieldErrors.first_name_ru = "required";
   if (fields.gender !== "M" && fields.gender !== "F") fieldErrors.gender = "required";
@@ -95,8 +95,9 @@ export async function createPlayerInline(_prev: PlayerFormState, fd: FormData): 
 }
 
 export async function updatePlayer(id: string, _prev: PlayerFormState, fd: FormData): Promise<PlayerFormState> {
-  if (!isOwner(await getStaff())) return { error: "forbidden" };
-  const fields = readFields(fd);
+  const staff = await getStaff();
+  if (!canEditPlayers(staff)) return { error: "forbidden" };
+  const { rating, ...fields } = readFields(fd);
   const invalid = validate(fields);
   if (invalid) return invalid;
   const photo = readPhoto(fd);
@@ -116,7 +117,8 @@ export async function updatePlayer(id: string, _prev: PlayerFormState, fd: FormD
 
   const { error } = await supabase
     .from("players")
-    .update({ ...fields, photo_path })
+    // The starting rating is the owner's: it shifts everyone's Elo.
+    .update({ ...fields, ...(isOwner(staff) && { rating }), photo_path })
     .eq("id", id);
   if (error) return { error: "generic" };
   if (oldPath && oldPath !== photo_path) await supabase.storage.from(PHOTO_BUCKET).remove([oldPath]);
