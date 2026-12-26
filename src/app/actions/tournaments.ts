@@ -6,9 +6,9 @@ import { redirect } from "@/i18n/navigation";
 import { getStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { roundRobin } from "@/lib/schedule";
-import { buildPlayoff, ROUND_KEYS, seedQualifiers, type GroupRow, type PlayoffSettings } from "@/lib/playoff";
+import { buildPlayoff, ROUND_KEYS, seedPlate, seedQualifiers, type PlayoffSettings, type Qualifier, type RoundRules } from "@/lib/playoff";
 import { shuffle, snakeGroups, validateGroups, type GroupSetupError } from "@/lib/groups";
-import { computeStandings } from "@/lib/standings";
+import { groupRows, groupTables, type Stage } from "@/lib/stages";
 import { pairCategory, START_RATING } from "@/lib/rating";
 import { loadRatings } from "@/lib/rating-data";
 import type { MatchLike } from "@/lib/scoring";
@@ -76,7 +76,7 @@ export async function saveTournament(
     // Announcement details stay editable at any status.
     venue_ru: text(fd, "venue_ru"),
     venue_en: text(fd, "venue_en"),
-    start_time: startTime && /^d{2}:d{2}/.test(startTime) ? startTime : null,
+    start_time: startTime && /^\d{2}:\d{2}/.test(startTime) ? startTime : null,
     announcement_ru: text(fd, "announcement_ru"),
     announcement_en: text(fd, "announcement_en"),
     registration_contact: text(fd, "registration_contact"),
@@ -140,11 +140,29 @@ export async function saveTournament(
     };
   }
 
+  // Bracket B, sent only by the groups_playoff form while it can still change.
+  let plate: Record<string, unknown> | null = null;
+  if (isGroups && fd.has("plate_sent")) {
+    plate = { plate: fd.get("plate") === "on" };
+    if (plate.plate) {
+      const target = fd.get("plate_target") === "21" ? 21 : 15;
+      const bal = fd.get("plate_balance") === "on";
+      const plateCap = Number(fd.get("plate_cap"));
+      if (bal && !(Number.isInteger(plateCap) && plateCap > target + 1 && plateCap <= 99)) return { error: "balanceCap" };
+      plate.plate_settings = {
+        match_format: "best_of_three",
+        game_target: target,
+        balance: bal,
+        balance_cap: bal ? plateCap : null,
+      } satisfies RoundRules;
+    }
+  }
+
   const supabase = await createClient();
   if (!id) {
     const { data, error } = await supabase
       .from("tournaments")
-      .insert({ ...common, ...settings, ...(playoff ?? {}) })
+      .insert({ ...common, ...settings, ...(playoff ?? {}), ...(plate ?? {}) })
       .select("id")
       .single();
     if (error) return { error: "generic" };
@@ -174,6 +192,16 @@ export async function saveTournament(
       .eq("tournament_id", id)
       .eq("stage", "playoff");
     if (!built) patch = { ...patch, ...playoff };
+  }
+  // Bracket B can still be switched until the first result in either bracket (then rebuild).
+  if (plate && tournament.status !== "finished") {
+    const { count: played } = await supabase
+      .from("matches")
+      .select("id", { count: "exact", head: true })
+      .eq("tournament_id", id)
+      .neq("stage", "group")
+      .or("games.not.is.null,walkover_winner_id.not.is.null");
+    if (!played) patch = { ...patch, ...plate };
   }
   const { error } = await supabase.from("tournaments").update(patch).eq("id", id);
   if (error) return { error: "generic" };
@@ -378,15 +406,15 @@ export async function setParticipantGroup(tournamentId: string, participantId: s
 }
 
 /**
- * Builds (or rebuilds) the playoff from the group standings (SPEC 5.6).
- * Needs every group match decided and no playoff results yet.
+ * Builds (or rebuilds) the playoff and bracket B from the group standings (SPEC 5.6).
+ * Needs every group match decided and no results in either bracket yet.
  */
 export async function buildPlayoffStage(id: string): Promise<StatusActionState> {
   if (!(await getStaff())) return { error: "forbidden" };
   const supabase = await createClient();
   const { data: t } = await supabase
     .from("tournaments")
-    .select("status, type, advance_per_group, third_place, fill_bracket")
+    .select("status, type, advance_per_group, third_place, fill_bracket, plate")
     .eq("id", id)
     .maybeSingle();
   if (!t || t.status !== "active" || t.type !== "groups_playoff") return { error: "forbidden" };
@@ -395,44 +423,36 @@ export async function buildPlayoffStage(id: string): Promise<StatusActionState> 
     supabase.from("matches").select("id, stage, group_no, home_id, away_id, games, walkover_winner_id").eq("tournament_id", id),
     supabase.from("participants").select("id, group_no").eq("tournament_id", id),
   ]);
-  const matches = (ms ?? []) as (MatchLike & { id: string; stage: string; group_no: number | null })[];
+  const matches = (ms ?? []) as (MatchLike & { id: string; stage: Stage; group_no: number | null })[];
   const groupMatches = matches.filter((m) => m.stage === "group");
   if (groupMatches.some((m) => !m.games?.length && !m.walkover_winner_id)) return { error: "groupsNotFinished" };
-  if (matches.some((m) => m.stage === "playoff" && (m.games?.length || m.walkover_winner_id))) {
+  if (matches.some((m) => m.stage !== "group" && (m.games?.length || m.walkover_winner_id))) {
     return { error: "playoffHasResults" };
   }
 
   const participants = (ps ?? []) as { id: string; group_no: number | null }[];
-  const groups = [...new Set(participants.map((p) => p.group_no).filter((g): g is number => !!g))].sort((a, b) => a - b);
-  const rows: GroupRow[] = groups.flatMap((g) => {
-    const ids = participants.filter((p) => p.group_no === g).map((p) => p.id);
-    return computeStandings(ids, groupMatches.filter((m) => m.group_no === g)).rows.map((r) => ({
-      id: r.id,
-      group: g,
-      place: r.order + 1,
-      played: r.played,
-      points: r.points,
-      diff: r.diff,
-      against: r.shuttlesAgainst,
-    }));
-  });
+  const rows = groupRows(groupTables(participants, matches));
 
   // Full ties among candidates for the extra places are drawn at random once, here.
   const draw = new Map(rows.map((r) => [r.id, Math.random()]));
   const seeded = seedQualifiers(rows, t.advance_per_group as number, t.fill_bracket as boolean, draw);
   if (seeded.length < 2) return { error: "tooFew" };
-  const playoff = buildPlayoff(seeded, t.third_place as boolean).map((m) => ({
-    tournament_id: id,
-    stage: "playoff",
-    tour: m.round,
-    slot: m.slot,
-    position: m.slot,
-    home_id: m.home,
-    away_id: m.away,
-  }));
+  const bracket = (stage: Stage, seeds: Qualifier[]) =>
+    buildPlayoff(seeds, t.third_place as boolean).map((m) => ({
+      tournament_id: id,
+      stage,
+      tour: m.round,
+      slot: m.slot,
+      position: m.slot,
+      home_id: m.home,
+      away_id: m.away,
+    }));
+  const plateSeeds = t.plate ? seedPlate(rows, new Set(seeded.map((q) => q.id)), draw) : [];
 
-  await supabase.from("matches").delete().eq("tournament_id", id).eq("stage", "playoff");
-  const { error } = await supabase.from("matches").insert(playoff);
+  await supabase.from("matches").delete().eq("tournament_id", id).neq("stage", "group");
+  const { error } = await supabase
+    .from("matches")
+    .insert([...bracket("playoff", seeded), ...(plateSeeds.length >= 2 ? bracket("plate", plateSeeds) : [])]);
   if (error) return { error: "generic" };
   revalidate(id);
   return {};

@@ -14,10 +14,16 @@ export type PlayoffSettings = Partial<Record<RoundKey, RoundRules>>;
 
 export const DEFAULT_ROUND_RULES: RoundRules = { match_format: "best_of_three", game_target: 21, balance: true, balance_cap: 30 };
 
+/** Bracket B: shorter games by default, one set of rules for all its rounds. */
+export const DEFAULT_PLATE_RULES: RoundRules = { match_format: "best_of_three", game_target: 15, balance: true, balance_cap: 21 };
+
 export const nextPowerOfTwo = (n: number) => 2 ** Math.ceil(Math.log2(Math.max(2, n)));
 
 /** Number of rounds in a bracket for `qualifiers` participants. */
 export const roundsFor = (qualifiers: number) => Math.log2(nextPowerOfTwo(qualifiers));
+
+/** With 3 participants one semifinal is a bye, so there is nobody to play the 3rd-place match. */
+const MIN_FOR_THIRD = 4;
 
 /** Settings key of round `round` (1 = first) out of `rounds`; the 3rd-place match is "third". */
 export function roundKey(round: number, rounds: number, slot = 0): RoundKey {
@@ -29,7 +35,7 @@ export function roundKey(round: number, rounds: number, slot = 0): RoundKey {
 export function usedRoundKeys(qualifiers: number, thirdPlace: boolean): RoundKey[] {
   const rounds = roundsFor(qualifiers);
   const keys = Array.from({ length: rounds }, (_, i) => roundKey(i + 1, rounds));
-  if (thirdPlace && rounds >= 2) keys.push("third");
+  if (thirdPlace && qualifiers >= MIN_FOR_THIRD) keys.push("third");
   return keys;
 }
 
@@ -102,7 +108,7 @@ export function buildPlayoff(seeded: Qualifier[], thirdPlace: boolean): PlayoffM
     if (slot % 2 === 0) next.home = through.id;
     else next.away = through.id;
   });
-  if (thirdPlace && rounds >= 2) matches.push({ round: rounds, slot: 1, home: null, away: null });
+  if (thirdPlace && seeded.length >= MIN_FOR_THIRD) matches.push({ round: rounds, slot: 1, home: null, away: null });
   return matches.sort((a, b) => a.round - b.round || a.slot - b.slot);
 }
 
@@ -128,22 +134,31 @@ export type PlayedPlayoffMatch = {
 
 /**
  * Final places from the bracket: "1", "2", "3"/"4" (or "3–4" without the 3rd-place match);
- * losers of a round with M matches share "M+1–2M". Only decided matches count.
+ * losers of a round with M matches share "M+1–2M", capped by `total` participants (byes).
+ * `offset` shifts everything: bracket B starts after the main bracket. Only decided matches count.
  */
-export function playoffPlaces(matches: PlayedPlayoffMatch[], rounds: number): Map<string, string> {
+export function playoffPlaces(
+  matches: PlayedPlayoffMatch[],
+  rounds: number,
+  { total = Infinity, offset = 0 }: { total?: number; offset?: number } = {},
+): Map<string, string> {
   const places = new Map<string, string>();
+  const at = (from: number, to = from) => {
+    const last = Math.max(from, Math.min(to, total));
+    return last === from ? String(from + offset) : `${from + offset}–${last + offset}`;
+  };
   for (const m of matches) {
     if (!m.winner || !m.home || !m.away) continue;
     const loser = m.winner === m.home ? m.away : m.home;
     if (m.round === rounds && m.slot === 0) {
-      places.set(m.winner, "1");
-      places.set(loser, "2");
+      places.set(m.winner, at(1));
+      places.set(loser, at(2));
     } else if (m.round === rounds && m.slot === 1) {
-      places.set(m.winner, "3");
-      places.set(loser, "4");
+      places.set(m.winner, at(3));
+      places.set(loser, at(4));
     } else {
       const count = 2 ** (rounds - m.round);
-      if (!places.has(loser)) places.set(loser, m.round === rounds - 1 ? "3–4" : `${count + 1}–${count * 2}`);
+      if (!places.has(loser)) places.set(loser, at(count + 1, count * 2));
     }
   }
   return places;
@@ -198,6 +213,10 @@ export function seedQualifiers(rows: GroupRow[], advance: number, fill = false, 
   const extra = ranked.slice(0, wildcardCount(direct.length, ranked.length));
   return [...direct, ...extra].map((r) => ({ id: r.id, group: r.group }));
 }
+
+/** Seeds of bracket B: everyone outside the playoff, compared like the candidates for extra places. */
+export const seedPlate = (rows: GroupRow[], qualified: Set<string>, tiebreak?: Map<string, number>): Qualifier[] =>
+  rankWildcards(rows.filter((r) => !qualified.has(r.id)), 0, tiebreak).map((r) => ({ id: r.id, group: r.group }));
 
 /** Places for those who didn't reach the playoff: each group-place tier shares a range after the qualifiers. */
 export function groupOutPlaces(rows: GroupRow[], qualified: Set<string>): Map<string, string> {

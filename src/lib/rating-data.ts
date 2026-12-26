@@ -2,6 +2,7 @@ import { cache } from "react";
 import { createClient } from "./supabase/server";
 import { computeRatings, matchCategory, type RatingMatch } from "./rating";
 import type { Game } from "./scoring";
+import type { Stage } from "./stages";
 import type { Discipline } from "./tournaments";
 
 type TournamentRow = {
@@ -15,7 +16,7 @@ type ParticipantRow = { id: string; player1_id: string; player2_id: string | nul
 type MatchRow = {
   id: string;
   tournament_id: string;
-  stage: "group" | "playoff";
+  stage: Stage;
   tour: number;
   position: number;
   home_id: string;
@@ -56,7 +57,7 @@ export const loadRatings = cache(async () => {
       return (
         when(ta).localeCompare(when(tb)) ||
         ta.created_at.localeCompare(tb.created_at) ||
-        // group stage before playoff ("group" < "playoff")
+        // group stage before the brackets ("group" < "plate" < "playoff"; nobody plays in both brackets)
         a.stage.localeCompare(b.stage) ||
         a.tour - b.tour ||
         a.position - b.position

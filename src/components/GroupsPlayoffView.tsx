@@ -1,16 +1,12 @@
 import { getTranslations } from "next-intl/server";
-import { computeStandings } from "@/lib/standings";
-import { matchWinner } from "@/lib/scoring";
 import { groupLetter } from "@/lib/groups";
 import {
   byPlaceLabel,
-  groupOutPlaces,
-  playoffPlaces,
   rankWildcards,
   seedQualifiers,
   wildcardCount,
-  type GroupRow,
 } from "@/lib/playoff";
+import { bracketMembers, finalPlaces, groupRows as rowsOf, groupTables, inStage } from "@/lib/stages";
 import type { Match, Participant, Tournament } from "@/lib/tournaments";
 import { StandingsTable } from "./StandingsTable";
 import { ScheduleView } from "./ScheduleView";
@@ -20,38 +16,19 @@ import { ParticipantLabel } from "./ParticipantLabel";
 
 type Props = { tournament: Tournament; participants: Participant[]; matches: Match[]; locale: string };
 
-/** Public view of a groups + playoff tournament: group tables, bracket and final places (SPEC 5.6). */
+/** Public view of a groups + playoff tournament: group tables, brackets and final places (SPEC 5.6). */
 export async function GroupsPlayoffView({ tournament, participants, matches, locale }: Props) {
   const t = await getTranslations("tournaments");
   const ts = await getTranslations("standings");
   const advance = tournament.advance_per_group ?? 1;
-  const groupNos = [...new Set(participants.map((p) => p.group_no).filter((g): g is number => !!g))].sort((a, b) => a - b);
-  const groupMatches = matches.filter((m) => m.stage === "group");
-  const playoff = matches.filter((m) => m.stage === "playoff");
-
-  const groupRows: GroupRow[] = [];
-  const tables = groupNos.map((g) => {
-    const parts = participants.filter((p) => p.group_no === g);
-    const ms = groupMatches.filter((m) => m.group_no === g);
-    const standings = computeStandings(parts.map((p) => p.id), ms);
-    for (const r of standings.rows) {
-      groupRows.push({
-        id: r.id,
-        group: g,
-        place: r.order + 1,
-        played: r.played,
-        points: r.points,
-        diff: r.diff,
-        against: r.shuttlesAgainst,
-      });
-    }
-    return { g, parts, ms, standings };
-  });
+  const playoff = inStage(matches, "playoff");
+  const plate = inStage(matches, "plate");
+  const tables = groupTables(participants, matches);
+  const groupRows = rowsOf(tables);
 
   // Who reaches the playoff: once built — whoever is in it; before — the projection from the current tables.
-  const inPlayoff = new Set(playoff.flatMap((m) => [m.home_id, m.away_id]).filter((x): x is string => !!x));
   const qualified = playoff.length
-    ? inPlayoff
+    ? bracketMembers(playoff)
     : new Set(seedQualifiers(groupRows, advance, tournament.fill_bracket).map((q) => q.id));
   const wildcards = new Set(groupRows.filter((r) => r.place > advance && qualified.has(r.id)).map((r) => r.id));
   const candidates = tournament.fill_bracket ? rankWildcards(groupRows, advance) : [];
@@ -59,7 +36,7 @@ export async function GroupsPlayoffView({ tournament, participants, matches, loc
     ? wildcardCount(groupRows.filter((r) => r.place <= advance).length, candidates.length)
     : 0;
 
-  const groups = tables.map(({ g, parts, ms, standings }) => (
+  const groups = tables.map(({ group: g, members: parts, matches: ms, standings }) => (
     <section key={g} className="space-y-3">
       <h3 className="text-lg font-semibold">{t("groupName", { letter: groupLetter(g) })}</h3>
       <StandingsTable
@@ -149,17 +126,8 @@ export async function GroupsPlayoffView({ tournament, participants, matches, loc
     </div>
   );
 
-  // Final places once the playoff has started: bracket places + those who didn't reach it.
-  let places: [string, string][] = [];
-  if (playoff.length) {
-    const rounds = Math.max(...playoff.map((m) => m.tour));
-    const fromBracket = playoffPlaces(
-      playoff.map((m) => ({ round: m.tour, slot: m.slot ?? 0, home: m.home_id, away: m.away_id, winner: matchWinner(m) })),
-      rounds,
-    );
-    places = [...fromBracket, ...groupOutPlaces(groupRows, inPlayoff)].sort(([, a], [, b]) => byPlaceLabel(a, b));
-  }
-  const byId = new Map(participants.map((p) => [p.id, p]));
+  // Final places once the playoff has started.
+  const places = [...finalPlaces(participants, matches)].sort(([, a], [, b]) => byPlaceLabel(a, b));
 
   const playoffContent = playoff.length ? (
     <div className="space-y-8">
@@ -169,7 +137,7 @@ export async function GroupsPlayoffView({ tournament, participants, matches, loc
           <h3 className="mb-3 text-lg font-semibold">{t("finalPlaces")}</h3>
           <ol className="card divide-y divide-border">
             {places.map(([id, place]) => {
-              const p = byId.get(id);
+              const p = byIdAll.get(id);
               if (!p) return null;
               return (
                 <li key={id} className="flex items-center gap-3 px-4 py-2">
@@ -184,6 +152,17 @@ export async function GroupsPlayoffView({ tournament, participants, matches, loc
     </div>
   ) : (
     <div className="card p-6 text-sm text-muted">{t("playoffNotYet", { count: advance })}</div>
+  );
+
+  // Switched on after the brackets were built: nothing to show until they are rebuilt.
+  const showPlate = plate.length > 0 || (tournament.plate && !playoff.length);
+  const plateContent = plate.length ? (
+    <div className="space-y-4">
+      <p className="text-sm text-muted">{t("plateAbout", { place: qualified.size + 1 })}</p>
+      <Bracket matches={plate} participants={participants} locale={locale} offset={qualified.size} />
+    </div>
+  ) : (
+    <div className="card p-6 text-sm text-muted">{t("plateNotYet")}</div>
   );
 
   return (
@@ -202,6 +181,7 @@ export async function GroupsPlayoffView({ tournament, participants, matches, loc
           ),
         },
         { key: "playoff", label: t("tabPlayoff"), content: playoffContent },
+        ...(showPlate ? [{ key: "plate", label: t("tabPlate"), content: plateContent }] : []),
       ]}
     />
   );

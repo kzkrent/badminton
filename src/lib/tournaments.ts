@@ -1,5 +1,6 @@
 import { fullName, lastName, type Gender, type Player } from "./players";
-import type { PlayoffSettings } from "./playoff";
+import type { PlayoffSettings, RoundRules } from "./playoff";
+import type { Stage } from "./stages";
 
 /** ANY — pairs of any composition (M+M, F+F or M+F) in one tournament. */
 export type Discipline = "M" | "F" | "MF" | "MM" | "FF" | "ANY";
@@ -45,10 +46,13 @@ export type Tournament = {
   /** complete the bracket with the best of the next places instead of byes */
   fill_bracket: boolean;
   playoff_settings: PlayoffSettings | null;
+  /** bracket B for those who didn't reach the playoff */
+  plate: boolean;
+  plate_settings: RoundRules | null;
 };
 
 export const TOURNAMENT_COLUMNS =
-  "id, name_ru, name_en, type, rounds, discipline, match_format, game_target, balance, balance_cap, starts_on, ends_on, status, rating_weight, cover_path, venue_ru, venue_en, start_time, announcement_ru, announcement_en, registration_contact, organizer_id, groups_count, advance_per_group, group_seeding, third_place, fill_bracket, playoff_settings";
+  "id, name_ru, name_en, type, rounds, discipline, match_format, game_target, balance, balance_cap, starts_on, ends_on, status, rating_weight, cover_path, venue_ru, venue_en, start_time, announcement_ru, announcement_en, registration_contact, organizer_id, groups_count, advance_per_group, group_seeding, third_place, fill_bracket, playoff_settings, plate, plate_settings";
 
 export type Participant = {
   id: string;
@@ -69,12 +73,12 @@ export type Match = {
   id: string;
   tour: number;
   position: number;
-  /** null in playoff matches whose participants aren't known yet */
+  /** null in bracket matches whose participants aren't known yet */
   home_id: string | null;
   away_id: string | null;
-  stage: "group" | "playoff";
+  stage: Stage;
   group_no: number | null;
-  /** playoff: position in the round (tour = round); slot 1 of the last round is the 3rd-place match */
+  /** brackets: position in the round (tour = round); slot 1 of the last round is the 3rd-place match */
   slot: number | null;
   games: [number, number][] | null;
   walkover_winner_id: string | null;

@@ -4,10 +4,10 @@ import { roundKey } from "@/lib/playoff";
 import { participantName, type Match, type Participant } from "@/lib/tournaments";
 import { MatchScore } from "./ScheduleView";
 
-type Props = { matches: Match[]; participants: Participant[]; locale: string };
+type Props = { matches: Match[]; participants: Participant[]; locale: string; /** places taken above this bracket (bracket B) */ offset?: number };
 
 /** Playoff tree: one column per round (scrolls sideways on phones); the 3rd-place match under the final. */
-export async function Bracket({ matches, participants, locale }: Props) {
+export async function Bracket({ matches, participants, locale, offset = 0 }: Props) {
   const t = await getTranslations("tournaments");
   const byId = new Map(participants.map((p) => [p.id, p]));
   const rounds = Math.max(...matches.map((m) => m.tour));
@@ -60,7 +60,7 @@ export async function Bracket({ matches, participants, locale }: Props) {
       </div>
       {third && (
         <div>
-          <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">{t("round_third")}</h3>
+          <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">{offset ? t("placeMatch", { place: offset + 3 }) : t("round_third")}</h3>
           {card(third)}
         </div>
       )}

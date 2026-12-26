@@ -7,7 +7,8 @@ import { loadTournament } from "@/lib/tournament-data";
 import { PLAYER_COLUMNS, type Player } from "@/lib/players";
 import { canEdit, isPreStart, participantName, type Match, type MatchFormat } from "@/lib/tournaments";
 import { groupLetter } from "@/lib/groups";
-import { roundKey, rulesFor } from "@/lib/playoff";
+import { DEFAULT_PLATE_RULES, roundKey, rulesFor } from "@/lib/playoff";
+import { bracketMembers, inStage } from "@/lib/stages";
 import { ORGANIZER_COLUMNS, type Organizer } from "@/lib/organizers";
 import {
   addParticipant,
@@ -56,9 +57,8 @@ export default async function ManageTournamentPage({ params }: PageProps<"/[loca
 
   // Result editors: league — by tour; groups — by group and tour; playoff — by round with its own format.
   const isGroups = tournament.type === "groups_playoff";
-  const groupMatches = matches.filter((m) => m.stage !== "playoff");
-  const playoffMatches = matches.filter((m) => m.stage === "playoff");
-  const playoffRounds = playoffMatches.length ? Math.max(...playoffMatches.map((m) => m.tour)) : 0;
+  const groupMatches = inStage(matches, "group");
+  const playoffMatches = inStage(matches, "playoff");
   type Block = { key: string; title: string; matches: Match[]; format: (m: Match) => MatchFormat };
   const groupFormat = () => tournament.match_format;
   const blocks: Block[] = [];
@@ -76,17 +76,27 @@ export default async function ManageTournamentPage({ params }: PageProps<"/[loca
       });
     }
   }
-  for (let r = 1; r <= playoffRounds; r++) {
-    for (const slot of r === playoffRounds ? [0, 1] : [null]) {
-      const ms = playoffMatches.filter((m) => m.tour === r && (slot === null || m.slot === slot));
-      if (!ms.length) continue;
-      const key = roundKey(r, playoffRounds, slot ?? 0);
-      blocks.push({
-        key: `p${r}-${slot ?? "all"}`,
-        title: `${t("tabPlayoff")} · ${t(`round_${key}`)}`,
-        matches: ms,
-        format: () => rulesFor(tournament.playoff_settings, key).match_format,
-      });
+  for (const stage of ["playoff", "plate"] as const) {
+    const bracket = inStage(matches, stage);
+    const rounds = Math.max(0, ...bracket.map((m) => m.tour));
+    for (let r = 1; r <= rounds; r++) {
+      for (const slot of r === rounds ? [0, 1] : [null]) {
+        const ms = bracket.filter((m) => m.tour === r && (slot === null || m.slot === slot));
+        if (!ms.length) continue;
+        const key = roundKey(r, rounds, slot ?? 0);
+        const round =
+          stage === "plate" && key === "third"
+            ? t("placeMatch", { place: bracketMembers(playoffMatches).size + 3 })
+            : t(`round_${key}`);
+        const rules =
+          stage === "plate" ? (tournament.plate_settings ?? DEFAULT_PLATE_RULES) : rulesFor(tournament.playoff_settings, key);
+        blocks.push({
+          key: `${stage}${r}-${slot ?? "all"}`,
+          title: `${t(stage === "plate" ? "tabPlate" : "tabPlayoff")} · ${round}`,
+          matches: ms,
+          format: () => rules.match_format,
+        });
+      }
     }
   }
 
@@ -126,6 +136,7 @@ export default async function ManageTournamentPage({ params }: PageProps<"/[loca
           canSetWeight={staff?.role === "owner"}
           organizers={organizers}
           playoffBuilt={playoffMatches.length > 0}
+          bracketsStarted={matches.some((m) => m.stage !== "group" && isDecided(m))}
           cancelHref={`/tournaments/${id}/manage`}
         />
       </details>

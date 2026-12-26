@@ -7,7 +7,8 @@ import { getStaff } from "@/lib/auth";
 import { loadTournament } from "@/lib/tournament-data";
 import { formatTournamentDates } from "@/lib/date-format";
 import { groupLetter } from "@/lib/groups";
-import { roundKey, rulesFor } from "@/lib/playoff";
+import { DEFAULT_PLATE_RULES, roundKey, rulesFor } from "@/lib/playoff";
+import { bracketMembers, inStage } from "@/lib/stages";
 import { fullName } from "@/lib/players";
 import { participantName, tournamentName, type Match, type MatchFormat, type Participant } from "@/lib/tournaments";
 import { PrintButton } from "@/components/PrintButton";
@@ -31,22 +32,26 @@ export default async function ScoresheetsPage({ params, searchParams }: PageProp
   const sp = await searchParams;
 
   const isGroups = tournament.type === "groups_playoff";
-  const groupMatches = matches.filter((m) => m.stage !== "playoff");
-  const playoff = matches.filter((m) => m.stage === "playoff");
-  const rounds = playoff.length ? Math.max(...playoff.map((m) => m.tour)) : 0;
+  const groupMatches = inStage(matches, "group");
+  const playoff = inStage(matches, "playoff");
+  const plate = inStage(matches, "plate");
+  const rounds = Math.max(0, ...playoff.map((m) => m.tour));
+  const plateRounds = Math.max(0, ...plate.map((m) => m.tour));
 
   const tourOptions = [...new Set(groupMatches.map((m) => m.tour))].sort((a, b) => a - b);
   const groupOptions = isGroups ? [...new Set(groupMatches.map((m) => m.group_no ?? 0))].sort((a, b) => a - b) : [];
   const roundOptions = Array.from({ length: rounds }, (_, i) => i + 1);
+  const plateOptions = Array.from({ length: plateRounds }, (_, i) => i + 1);
 
   const selTours = list(sp.t).map(Number);
   const selGroups = list(sp.g).map(Number);
   const selRounds = list(sp.r).map(Number);
+  const selPlate = list(sp.b).map(Number);
   const includePlayed = sp.all === "1";
-  const anyFilter = selTours.length + selGroups.length + selRounds.length > 0;
+  const anyFilter = selTours.length + selGroups.length + selRounds.length + selPlate.length > 0;
 
   const decided = (m: Match) => !!m.games?.length || !!m.walkover_winner_id;
-  // No filter → everything. Tour/group filters pick group-stage matches; round filters pick playoff matches.
+  // No filter → everything. Tour/group filters pick group-stage matches; round filters pick bracket matches.
   const groupStagePicked = selTours.length > 0 || selGroups.length > 0;
   const pickGroupMatch = (m: Match) =>
     !anyFilter ||
@@ -60,19 +65,30 @@ export default async function ScoresheetsPage({ params, searchParams }: PageProp
     ...playoff
       .filter((m) => !anyFilter || selRounds.includes(m.tour))
       .sort((a, b) => a.tour - b.tour || (a.slot ?? 0) - (b.slot ?? 0)),
+    ...plate
+      .filter((m) => !anyFilter || selPlate.includes(m.tour))
+      .sort((a, b) => a.tour - b.tour || (a.slot ?? 0) - (b.slot ?? 0)),
   ].filter((m) => includePlayed || !decided(m));
 
   const byId = new Map(participants.map((p) => [p.id, p]));
+  const plateRound = (m: Match) => {
+    const key = roundKey(m.tour, plateRounds, m.slot ?? 0);
+    return key === "third" ? tt("placeMatch", { place: bracketMembers(playoff).size + 3 }) : tt(`round_${key}`);
+  };
   const label = (m: Match) =>
     m.stage === "playoff"
       ? tt(`round_${roundKey(m.tour, rounds, m.slot ?? 0)}`)
-      : isGroups
-        ? `${tt("groupName", { letter: groupLetter(m.group_no ?? 0) })} · ${tt("tour", { n: m.tour })}`
-        : tt("tour", { n: m.tour });
+      : m.stage === "plate"
+        ? `${tt("tabPlate")} · ${plateRound(m)}`
+        : isGroups
+          ? `${tt("groupName", { letter: groupLetter(m.group_no ?? 0) })} · ${tt("tour", { n: m.tour })}`
+          : tt("tour", { n: m.tour });
   const rules = (m: Match) =>
     m.stage === "playoff"
       ? rulesFor(tournament.playoff_settings, roundKey(m.tour, rounds, m.slot ?? 0))
-      : tournament;
+      : m.stage === "plate"
+        ? (tournament.plate_settings ?? DEFAULT_PLATE_RULES)
+        : tournament;
   const formatLine = (m: Match) => {
     const r = rules(m);
     return [
@@ -136,6 +152,12 @@ export default async function ScoresheetsPage({ params, searchParams }: PageProp
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-muted">{tt("tabPlayoff")}:</span>
               {roundOptions.map((r) => chip("r", r, selRounds.includes(r), tt(`round_${roundKey(r, rounds)}`)))}
+            </div>
+          )}
+          {plateOptions.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-muted">{tt("tabPlate")}:</span>
+              {plateOptions.map((r) => chip("b", r, selPlate.includes(r), tt(`round_${roundKey(r, plateRounds)}`)))}
             </div>
           )}
           <label className="flex items-center gap-2 text-sm">

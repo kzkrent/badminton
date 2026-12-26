@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { getStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { matchWinner, maxGames, validateMatch, type Game } from "@/lib/scoring";
-import { loserTarget, roundKey, rulesFor, winnerTarget, type PlayoffSettings } from "@/lib/playoff";
+import { DEFAULT_PLATE_RULES, loserTarget, roundKey, rulesFor, winnerTarget, type PlayoffSettings } from "@/lib/playoff";
+import type { Stage } from "@/lib/stages";
 import type { MatchFormat, Tournament } from "@/lib/tournaments";
 
 export type ResultState = {
@@ -20,7 +21,7 @@ type EditMatch = {
   tournament_id: string;
   home_id: string | null;
   away_id: string | null;
-  stage: "group" | "playoff";
+  stage: Stage;
   tour: number;
   slot: number | null;
   games: Game[] | null;
@@ -34,14 +35,14 @@ async function loadForEdit(matchId: string) {
   const { data } = await supabase
     .from("matches")
     .select(
-      "id, tournament_id, home_id, away_id, stage, tour, slot, games, walkover_winner_id, tournament:tournaments(status, match_format, game_target, balance, balance_cap, playoff_settings, third_place)",
+      "id, tournament_id, home_id, away_id, stage, tour, slot, games, walkover_winner_id, tournament:tournaments(status, match_format, game_target, balance, balance_cap, playoff_settings, plate_settings, third_place)",
     )
     .eq("id", matchId)
     .maybeSingle();
   if (!data) return null;
   const t = data.tournament as unknown as Pick<
     Tournament,
-    "status" | "match_format" | "game_target" | "balance" | "balance_cap" | "playoff_settings" | "third_place"
+    "status" | "match_format" | "game_target" | "balance" | "balance_cap" | "playoff_settings" | "plate_settings" | "third_place"
   >;
   // Results are entered while the tournament runs; only the owner may correct a finished one.
   const allowed = t.status === "active" || (t.status === "finished" && staff.role === "owner");
@@ -50,27 +51,30 @@ async function loadForEdit(matchId: string) {
 
   let rules: Rules = t;
   let rounds = 0;
-  if (match.stage === "playoff") {
+  if (match.stage !== "group") {
     const { data: last } = await supabase
       .from("matches")
       .select("tour")
       .eq("tournament_id", match.tournament_id)
-      .eq("stage", "playoff")
+      .eq("stage", match.stage)
       .order("tour", { ascending: false })
       .limit(1)
       .maybeSingle();
     rounds = last?.tour ?? match.tour;
-    rules = rulesFor(t.playoff_settings as PlayoffSettings | null, roundKey(match.tour, rounds, match.slot ?? 0));
+    rules =
+      match.stage === "plate"
+        ? (t.plate_settings ?? DEFAULT_PLATE_RULES)
+        : rulesFor(t.playoff_settings as PlayoffSettings | null, roundKey(match.tour, rounds, match.slot ?? 0));
   }
   return { supabase, match, t, rules, rounds };
 }
 
 type Ctx = NonNullable<Awaited<ReturnType<typeof loadForEdit>>>;
 
-/** Next playoff matches fed by this one (winner → next round, semifinal loser → 3rd-place match). */
+/** Next matches of the same bracket fed by this one (winner → next round, semifinal loser → 3rd-place match). */
 async function feeds(ctx: Ctx) {
   const { supabase, match, t, rounds } = ctx;
-  if (match.stage !== "playoff" || match.slot === null) return [];
+  if (match.stage === "group" || match.slot === null) return [];
   const targets = [
     { kind: "winner" as const, at: winnerTarget(match.tour, match.slot, rounds) },
     { kind: "loser" as const, at: loserTarget(match.tour, match.slot, rounds, t.third_place) },
@@ -81,7 +85,7 @@ async function feeds(ctx: Ctx) {
       .from("matches")
       .select("id, home_id, away_id, games, walkover_winner_id")
       .eq("tournament_id", match.tournament_id)
-      .eq("stage", "playoff")
+      .eq("stage", match.stage)
       .eq("tour", at!.round)
       .eq("slot", at!.slot)
       .maybeSingle();
@@ -142,7 +146,7 @@ export async function saveResult(matchId: string, prev: ResultState, fd: FormDat
     update = { games, walkover_winner_id: null };
   }
 
-  if (match.stage === "playoff") {
+  if (match.stage !== "group") {
     const blocked = await propagate(ctx, matchWinner({ ...match, ...update }));
     if (blocked) return blocked;
   }
@@ -155,7 +159,7 @@ export async function saveResult(matchId: string, prev: ResultState, fd: FormDat
 export async function clearResult(matchId: string): Promise<ResultState> {
   const ctx = await loadForEdit(matchId);
   if (!ctx) return { error: "forbidden" };
-  if (ctx.match.stage === "playoff") {
+  if (ctx.match.stage !== "group") {
     const blocked = await propagate(ctx, null);
     if (blocked) return blocked;
   }

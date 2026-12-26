@@ -4,6 +4,7 @@ import { startTransition, useActionState, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { organizerName, type Organizer } from "@/lib/organizers";
 import { PlayoffSettingsEditor } from "./PlayoffSettingsEditor";
+import { PlateSettingsEditor } from "./PlateSettingsEditor";
 import type { TournamentFormState } from "@/app/actions/tournaments";
 import { DISCIPLINES, isPreStart, type Tournament } from "@/lib/tournaments";
 import { Link } from "@/i18n/navigation";
@@ -20,6 +21,8 @@ type Props = {
   defaultOrganizerId?: string | null;
   /** Playoff rules lock once the bracket exists. */
   playoffBuilt?: boolean;
+  /** Bracket B locks once either bracket has a result. */
+  bracketsStarted?: boolean;
   cancelHref: string;
 };
 
@@ -31,6 +34,7 @@ export function TournamentForm({
   organizers,
   defaultOrganizerId,
   playoffBuilt,
+  bracketsStarted,
   cancelHref,
 }: Props) {
   const locale = useLocale();
@@ -319,6 +323,18 @@ export function TournamentForm({
             thirdPlace={thirdPlace}
             onThirdPlace={setThirdPlace}
             disabled={playoffLocked}
+          />
+        </div>
+      )}
+
+      {type === "groups_playoff" && (
+        <div className="space-y-3 rounded-lg border border-border p-4">
+          <h3 className="text-sm font-semibold">{tt("tabPlate")}</h3>
+          <PlateSettingsEditor
+            enabled={t?.plate ?? false}
+            settings={t?.plate_settings ?? null}
+            playoffBuilt={playoffBuilt}
+            disabled={!!bracketsStarted || t?.status === "finished"}
           />
         </div>
       )}
