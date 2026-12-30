@@ -22,7 +22,7 @@ export function PlayoffSettingsEditor({ settings, groups, advance, fixed, onFixe
   const tt = useTranslations("tournaments");
   const qualifiers = groups * advance;
   const bracket = nextPowerOfTwo(qualifiers);
-  const name = (s: BracketSlot) => (!s ? tt("byeShort") : "extra" in s ? tt("extraShort", { n: s.extra }) : slotLabel(s));
+  const name = (s: BracketSlot) => (!s ? tt("byeShort") : "group" in s ? slotLabel(s) : "extra" in s ? tt("extraShort", { n: s.extra }) : "");
   const plan = bracketPlan(Array.from({ length: groups }, (_, i) => i + 1), advance, fill);
   const pairs = seedPairs(plan).map((p) => p.map(name).join(" – "));
   const extra = bracket - qualifiers;

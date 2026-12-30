@@ -7,7 +7,13 @@ import type { TieBreak } from "./standings";
  * Seeds go tier by tier (all 1st places, all 2nd …); inside a tier groups are arranged so that participants of one
  * group meet as late as possible.
  */
-export type BracketSlot = { group: number; place: number } | { extra: number } | null;
+export type BracketSlot =
+  | { group: number; place: number }
+  /** best of the next places, in the playoff */
+  | { extra: number }
+  /** bracket B: one of those on this place who didn't get an extra spot */
+  | { rest: number; place: number }
+  | null;
 
 /** Cheapest one-to-one assignment (Hungarian algorithm); result[row] = column. */
 function assign(cost: number[][]): number[] {
@@ -92,6 +98,62 @@ export function bracketPlan(groups: number[], advance: number, fill: boolean, ex
   }
   if (fill) for (let i = direct; i < Math.min(size, direct + extras); i++) slots[i] = { extra: i - direct + 1 };
   return slots;
+}
+
+/**
+ * Bracket B by the same principle: everyone below the qualifying places, tier by tier. `extras` of the next places
+ * go to the playoff; if they take only a part of a tier, it isn't known yet who of it stays, so those seeds are "rest".
+ */
+export function platePlan(rows: Pick<GroupRow, "group" | "place">[], advance: number, extras: number): BracketSlot[] {
+  const outside = rows.filter((r) => r.place > advance);
+  const total = outside.length - extras;
+  if (total < 2) return [];
+  const size = nextPowerOfTwo(total);
+  const slots: BracketSlot[] = Array(size).fill(null);
+  const placed = new Map<number, number>();
+  let gone = extras;
+  let next = 0;
+  for (const place of [...new Set(outside.map((r) => r.place))].sort((a, b) => a - b)) {
+    const groups = outside.filter((r) => r.place === place).map((r) => r.group).sort((a, b) => a - b);
+    const left = Math.max(0, groups.length - gone);
+    if (left === groups.length) {
+      const at = spread(groups, groups.map((_, i) => next + i), placed, size);
+      groups.forEach((group, i) => {
+        slots[at[i]] = { group, place };
+        placed.set(at[i], group);
+      });
+    } else {
+      for (let i = 0; i < left; i++) slots[next + i] = { rest: i + 1, place };
+    }
+    gone = Math.max(0, gone - groups.length);
+    next += left;
+  }
+  return slots;
+}
+
+/** Real pairs of bracket B on the planned places; "rest" seeds are filled away from their own group. */
+export function platePairs(
+  rows: GroupRow[],
+  qualified: Set<string>,
+  advance: number,
+  tiebreak?: Map<string, number>,
+  criteria?: TieBreak[],
+): [Qualifier | null, Qualifier | null][] {
+  const extras = rows.filter((r) => r.place > advance && qualified.has(r.id)).length;
+  const plan = platePlan(rows, advance, extras);
+  const seeds: (Qualifier | null)[] = plan.map((s) => {
+    const row = s && "group" in s ? rows.find((r) => r.group === s.group && r.place === s.place) : undefined;
+    return row ? { id: row.id, group: row.group } : null;
+  });
+  const free = plan.flatMap((s, i) => (s && "rest" in s ? [i] : []));
+  if (free.length) {
+    const place = (plan[free[0]] as { place: number }).place;
+    const rest = rankWildcards(rows, advance, tiebreak, criteria).filter((r) => r.place === place && !qualified.has(r.id));
+    const placed = new Map(seeds.flatMap((s, i) => (s ? [[i, s.group] as const] : [])));
+    const at = spread(rest.map((r) => r.group), free, placed, seeds.length);
+    rest.forEach((r, i) => (seeds[at[i]] = { id: r.id, group: r.group }));
+  }
+  return seedPairs(seeds);
 }
 
 /** First-round pairs of a seeded list. */

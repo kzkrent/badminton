@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { bracketPlan, fixedPairs, seedPairs, slotLabel, type BracketSlot } from "./fixed-bracket";
+import { bracketPlan, fixedPairs, platePairs, platePlan, seedPairs, slotLabel, type BracketSlot } from "./fixed-bracket";
 import { buildFromPairs, type GroupRow } from "./playoff";
 
-const name = (s: BracketSlot) => (!s ? "-" : "extra" in s ? `+${s.extra}` : slotLabel(s));
+const name = (s: BracketSlot) => (!s ? "-" : "extra" in s ? `+${s.extra}` : "rest" in s ? `r${s.rest}` : slotLabel(s));
 const pairs = (groups: number, advance: number, fill = false) =>
   seedPairs(bracketPlan(Array.from({ length: groups }, (_, i) => i + 1), advance, fill)).map((p) => p.map(name).join("–"));
 
@@ -62,6 +62,41 @@ describe("fixed bracket", () => {
     const short = fixedPairs(rows([1, 3]), [1, 2], 2, false)!;
     expect(short.map((p) => p.map((q) => q?.id ?? "-").join("–"))).toEqual(["A1–B2", "B1–-"]);
     expect(fixedPairs(rows([0, 1]), [1, 2], 2, false)).toBeNull();
+  });
+
+  const ids = (p: ReturnType<typeof platePairs>) => p.map((x) => x.map((q) => q?.id ?? "-").join("–"));
+  const planned = (r: GroupRow[], advance: number, extras: number) =>
+    seedPairs(platePlan(r, advance, extras)).map((p) => p.map(name).join("–"));
+
+  it("bracket B: the same crossover for the places below", () => {
+    const r = rows([4, 4]);
+    expect(planned(r, 2, 0)).toEqual(["A3–B4", "B3–A4"]);
+    expect(ids(platePairs(r, new Set(["A1", "A2", "B1", "B2"]), 2))).toEqual(["A3–B4", "B3–A4"]);
+    expect(platePlan(rows([3, 2]), 2, 0)).toEqual([]);
+  });
+
+  it("bracket B: real pairs match the plan for groups of different sizes", () => {
+    for (const sizes of [[5, 5, 4], [4, 4, 4, 3], [6, 5], [3, 3, 3, 3, 3], [5, 4, 4, 4, 4, 4, 4, 4]]) {
+      const r = rows(sizes);
+      const top = new Set(r.filter((x) => x.place <= 2).map((x) => x.id));
+      const real = platePairs(r, top, 2);
+      expect(ids(real)).toEqual(planned(r, 2, 0));
+      expect(real.flat().filter(Boolean)).toHaveLength(r.length - top.size);
+      expect(real.some(([a, b]) => !a && !b)).toBe(false);
+    }
+  });
+
+  it("bracket B: part of a tier went to the playoff as extras", () => {
+    const r = rows([5, 5, 4]);
+    // 3 groups × 2 + 2 extras (C3, B3 by results): only A3 of the 3rd places stays
+    const qualified = new Set(fixedPairs(r, [1, 2, 3], 2, true)!.flat().map((q) => q!.id));
+    expect(planned(r, 2, 2).filter((x) => x.includes("r"))).toHaveLength(1);
+    const real = platePairs(r, qualified, 2);
+    const all = real.flat().filter((q) => !!q).map((q) => q.id);
+    expect(all.sort()).toEqual(r.map((x) => x.id).filter((x) => !qualified.has(x)).sort());
+    for (const [a, b] of real) if (a && b) expect(a.group).not.toBe(b.group);
+    // a whole tier taken: the next one starts the bracket
+    expect(planned(rows([4, 4]), 1, 2)).toEqual(["A3–B4", "B3–A4"]);
   });
 
   it("builds matches from pairs without rearranging them", () => {

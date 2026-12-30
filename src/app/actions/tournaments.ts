@@ -6,7 +6,7 @@ import { redirect } from "@/i18n/navigation";
 import { getStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { roundRobin } from "@/lib/schedule";
-import { fixedPairs } from "@/lib/fixed-bracket";
+import { fixedPairs, platePairs } from "@/lib/fixed-bracket";
 import { buildFromPairs, eligibleRows, firstRound, ROUND_KEYS, seedPlate, seedQualifiers, type PlayoffSettings, type Qualifier, type RoundRules } from "@/lib/playoff";
 import { shuffle, snakeGroups, validateGroups, type GroupSetupError } from "@/lib/groups";
 import { courtGames, currentRound, isRoyalSize, nextRound, roundTables, royalRounds, type RoyalMatch } from "@/lib/royal";
@@ -545,12 +545,15 @@ export async function buildPlayoffStage(id: string): Promise<StatusActionState> 
       home_id: m.home,
       away_id: m.away,
     }));
-  const plateSeeds = t.plate ? seedPlate(rows, new Set(seeded.map((q) => q.id)), draw, rules.tieBreaks) : [];
+  const qualified = new Set(seeded.map((q) => q.id));
+  const outside = t.plate ? seedPlate(rows, qualified, draw, rules.tieBreaks) : [];
+  const plate: Pairs =
+    outside.length < 2 ? [] : t.fixed_bracket ? platePairs(rows, qualified, advance, draw, rules.tieBreaks) : firstRound(outside);
 
   await supabase.from("matches").delete().eq("tournament_id", id).neq("stage", "group");
   const { error } = await supabase
     .from("matches")
-    .insert([...bracket("playoff", pairs), ...(plateSeeds.length >= 2 ? bracket("plate", firstRound(plateSeeds)) : [])]);
+    .insert([...bracket("playoff", pairs), ...(plate.length ? bracket("plate", plate) : [])]);
   if (error) return { error: "generic" };
   revalidate(id);
   return {};

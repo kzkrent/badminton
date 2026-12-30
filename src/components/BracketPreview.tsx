@@ -1,5 +1,5 @@
 import { getTranslations } from "next-intl/server";
-import { bracketPlan, seedPairs, slotLabel, type BracketSlot } from "@/lib/fixed-bracket";
+import { seedPairs, slotLabel, type BracketSlot } from "@/lib/fixed-bracket";
 import { roundKey } from "@/lib/playoff";
 import { participantName, type Participant } from "@/lib/tournaments";
 
@@ -9,19 +9,27 @@ export type PreviewGroup = {
   rows: { place: number; participant: Participant; final: boolean }[];
 };
 
-type Props = { groups: PreviewGroup[]; advance: number; /** participants outside the direct places */ extras: number; fill: boolean; thirdPlace: boolean; locale: string };
+type Props = {
+  groups: PreviewGroup[];
+  plan: BracketSlot[];
+  thirdPlace: boolean;
+  locale: string;
+  /** places taken above this bracket (bracket B) */
+  offset?: number;
+};
 
 /** Playoff tree by group places (A1–B4), shown until the real bracket is built. */
-export async function BracketPreview({ groups, advance, extras, fill, thirdPlace, locale }: Props) {
+export async function BracketPreview({ groups, plan, thirdPlace, locale, offset = 0 }: Props) {
   const t = await getTranslations("tournaments");
-  const plan = bracketPlan(groups.map((g) => g.group), advance, fill, extras);
   const pairs = seedPairs(plan);
   const rounds = Math.log2(plan.length);
   const hasExtra = plan.some((s) => s && "extra" in s);
+  const rest = plan.find((s) => s && "rest" in s) as { place: number } | undefined;
 
   const place = (s: BracketSlot) => {
     if (!s) return null;
     if ("extra" in s) return <div className="truncate font-semibold text-amber-600 dark:text-amber-400">{t("extraShort", { n: s.extra })}</div>;
+    if ("rest" in s) return <div className="truncate font-semibold text-amber-600 dark:text-amber-400">{t("restShort", { place: s.place, n: s.rest })}</div>;
     const holder = groups.find((g) => g.group === s.group)?.rows.find((r) => r.place === s.place);
     return (
       <div className="flex items-baseline gap-2">
@@ -52,6 +60,7 @@ export async function BracketPreview({ groups, advance, extras, fill, thirdPlace
       <div className="space-y-1 text-sm text-muted">
         <p>{t("previewHint")}</p>
         {hasExtra && <p>{t("previewExtra")}</p>}
+        {rest && <p>{t("previewRest", { place: rest.place })}</p>}
       </div>
       <div className="overflow-x-auto pb-2">
         <div className="flex min-w-max gap-4">
@@ -78,7 +87,7 @@ export async function BracketPreview({ groups, advance, extras, fill, thirdPlace
       </div>
       {thirdPlace && plan.filter(Boolean).length >= 4 && (
         <div>
-          <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">{t("round_third")}</h3>
+          <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">{offset ? t("placeMatch", { place: offset + 3 }) : t("round_third")}</h3>
           <div className="card w-56 space-y-1 p-2 text-sm">
             {waiting(t("previewLoser", { n: 1 }))}
             {waiting(t("previewLoser", { n: 2 }))}

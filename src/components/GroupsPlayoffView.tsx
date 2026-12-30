@@ -6,7 +6,7 @@ import {
   rankWildcards,
   wildcardCount,
 } from "@/lib/playoff";
-import { qualifiedIds } from "@/lib/fixed-bracket";
+import { bracketPlan, platePlan, qualifiedIds } from "@/lib/fixed-bracket";
 import { bracketMembers, finalPlaces, groupRows as rowsOf, groupTables, inStage } from "@/lib/stages";
 import type { Match, Participant, Tournament } from "@/lib/tournaments";
 import { standingRules } from "@/lib/standings";
@@ -184,9 +184,12 @@ export async function GroupsPlayoffView({ tournament, participants, matches, loc
   ) : tournament.fixed_bracket ? (
     <BracketPreview
       groups={previewGroups}
-      advance={advance}
-      extras={groupRows.filter((r) => r.place > advance).length}
-      fill={tournament.fill_bracket}
+      plan={bracketPlan(
+        tables.map((g) => g.group),
+        advance,
+        tournament.fill_bracket,
+        groupRows.filter((r) => r.place > advance).length,
+      )}
       thirdPlace={tournament.third_place}
       locale={locale}
     />
@@ -196,10 +199,22 @@ export async function GroupsPlayoffView({ tournament, participants, matches, loc
 
   // Switched on after the brackets were built: nothing to show until they are rebuilt.
   const showPlate = plate.length > 0 || (tournament.plate && !playoff.length);
+  const plateSlots = tournament.fixed_bracket ? platePlan(groupRows, advance, wildcards.size) : [];
   const plateContent = plate.length ? (
     <div className="space-y-4">
       <p className="text-sm text-muted">{t("plateAbout", { place: qualified.size + 1 })}</p>
       <Bracket matches={plate} participants={participants} locale={locale} offset={qualified.size} />
+    </div>
+  ) : plateSlots.length ? (
+    <div className="space-y-4">
+      <p className="text-sm text-muted">{t("plateAbout", { place: qualified.size + 1 })}</p>
+      <BracketPreview
+        groups={previewGroups}
+        plan={plateSlots}
+        thirdPlace={tournament.third_place}
+        locale={locale}
+        offset={qualified.size}
+      />
     </div>
   ) : (
     <div className="card p-6 text-sm text-muted">{t("plateNotYet")}</div>

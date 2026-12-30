@@ -275,7 +275,7 @@
     "placeMatch": "Match for place {place}",
     "tabPlate": "Bracket B",
     "plateOn": "Play bracket B for those who miss the playoff",
-    "plateHint": "A separate playoff for everyone who did not advance from the groups: best of three, one set of rules for all rounds. The winner takes the first place after the main bracket. The 3rd-place match follows the playoff setting.",
+    "plateHint": "A separate playoff for everyone who did not advance from the groups: best of three, one set of rules for all rounds. The winner takes the first place after the main bracket. The 3rd-place match follows the playoff setting. Pairs follow the same “Who plays whom” setting.",
     "plateRebuildHint": "The playoff is already built: after switching bracket B on or off, save the settings and press “Rebuild playoff”.",
     "plateAbout": "For everyone who missed the playoff. The winner takes place {place} in the tournament.",
     "plateNotYet": "Bracket B starts after the group stage, for everyone who misses the playoff.",
@@ -347,7 +347,9 @@
     "previewHint": "The pairs are already set: “A1” is first place in group A. Next to each place is whoever holds it now; the names become final once the groups are over.",
     "previewExtra": "“Extra” are the best of the next group places. Who of them plays whom is settled after the groups, away from their own group where possible.",
     "previewWinner": "winner of pair {n}",
-    "previewLoser": "loser of semifinal {n}"
+    "previewLoser": "loser of semifinal {n}",
+    "restShort": "place {place}, left {n}",
+    "previewRest": "“Place {place}, left” are those who finished on place {place} in their group but didn't reach the playoff as one of the best. Who they are is settled after the groups."
   },
   "results": {
     "title": "Enter results",
