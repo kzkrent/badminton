@@ -1,7 +1,7 @@
 import { getTranslations } from "next-intl/server";
 import { seedPairs, slotLabel, type BracketSlot } from "@/lib/fixed-bracket";
 import { roundKey } from "@/lib/playoff";
-import { participantName, type Participant } from "@/lib/tournaments";
+import { participantMembers, participantName, type Participant } from "@/lib/tournaments";
 
 export type PreviewGroup = {
   group: number;
@@ -34,9 +34,14 @@ export async function BracketPreview({ groups, plan, thirdPlace, locale, offset 
     return (
       <div className="flex items-baseline gap-2">
         <span className="w-6 shrink-0 font-semibold tabular-nums">{slotLabel(s)}</span>
-        <span className={`truncate ${holder?.final ? "" : "text-xs text-muted"}`}>
-          {holder ? participantName(holder.participant, locale) : ""}
-        </span>
+        {holder && (
+          <span className="min-w-0">
+            <span className={`block truncate ${holder.final ? "" : "text-xs text-muted"}`}>{participantName(holder.participant, locale)}</span>
+            {holder.participant.player2 && (
+              <span className="block text-xs text-muted">{participantMembers(holder.participant, locale)}</span>
+            )}
+          </span>
+        )}
       </div>
     );
   };
@@ -69,9 +74,9 @@ export async function BracketPreview({ groups, plan, thirdPlace, locale, offset 
               <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">{t(`round_${roundKey(r, rounds)}`)}</h3>
               <div className="flex flex-1 flex-col justify-around gap-3">
                 {Array.from({ length: 2 ** (rounds - r) }, (_, slot) => {
-                  if (r === 1 && !numbers.has(slot)) return <div key={slot} className="h-[3.25rem] w-56" aria-hidden />;
+                  if (r === 1 && !numbers.has(slot)) return <div key={slot} className="h-[3.25rem] w-64" aria-hidden />;
                   return (
-                    <div key={slot} className="card flex w-56 items-center gap-2 p-2 text-sm">
+                    <div key={slot} className="card flex w-64 items-center gap-2 p-2 text-sm">
                       {r === 1 && rounds > 1 && <span className="text-xs text-muted tabular-nums">{numbers.get(slot)}</span>}
                       <div className="min-w-0 flex-1 space-y-1">
                         {r === 1 ? place(pairs[slot][0]) : cell(r, slot, 0)}
@@ -88,7 +93,7 @@ export async function BracketPreview({ groups, plan, thirdPlace, locale, offset 
       {thirdPlace && plan.filter(Boolean).length >= 4 && (
         <div>
           <h3 className="mb-2 text-xs font-semibold tracking-wide text-muted uppercase">{offset ? t("placeMatch", { place: offset + 3 }) : t("round_third")}</h3>
-          <div className="card w-56 space-y-1 p-2 text-sm">
+          <div className="card w-64 space-y-1 p-2 text-sm">
             {waiting(t("previewLoser", { n: 1 }))}
             {waiting(t("previewLoser", { n: 2 }))}
           </div>

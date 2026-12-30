@@ -1,7 +1,7 @@
 import { getTranslations } from "next-intl/server";
 import { matchWinner } from "@/lib/scoring";
 import { roundKey } from "@/lib/playoff";
-import { participantName, type Match, type Participant } from "@/lib/tournaments";
+import { participantMembers, participantName, type Match, type Participant } from "@/lib/tournaments";
 import { MatchScore } from "./ScheduleView";
 
 type Props = { matches: Match[]; participants: Participant[]; locale: string; /** places taken above this bracket (bracket B) */ offset?: number };
@@ -16,9 +16,13 @@ export async function Bracket({ matches, participants, locale, offset = 0 }: Pro
 
   const side = (m: Match, id: string | null, winner: string | null) => {
     const p = id ? byId.get(id) : undefined;
+    const members = p && participantMembers(p, locale);
     return (
-      <div className={`truncate ${winner && id === winner ? "font-semibold text-accent" : winner ? "text-muted" : ""}`}>
-        {p ? participantName(p, locale) : <span className="text-muted">—</span>}
+      <div className={winner && id !== winner ? "text-muted" : ""}>
+        <div className={`truncate ${winner && id === winner ? "font-semibold text-accent" : ""}`}>
+          {p ? participantName(p, locale) : <span className="text-muted">—</span>}
+        </div>
+        {members && <div className="text-xs text-muted">{members}</div>}
       </div>
     );
   };
@@ -26,7 +30,7 @@ export async function Bracket({ matches, participants, locale, offset = 0 }: Pro
   const card = (m: Match) => {
     const winner = m.home_id && m.away_id ? matchWinner(m) : null;
     return (
-      <div key={m.id} className="card w-52 space-y-1 p-2 text-sm">
+      <div key={m.id} className="card w-60 space-y-1.5 p-2 text-sm">
         {side(m, m.home_id, winner)}
         {side(m, m.away_id, winner)}
         {(m.games?.length || m.walkover_winner_id) && (
@@ -51,7 +55,7 @@ export async function Bracket({ matches, participants, locale, offset = 0 }: Pro
               <div className="flex flex-1 flex-col justify-around gap-3">
                 {Array.from({ length: slotsIn(r) }, (_, slot) => {
                   const m = main.find((x) => x.tour === r && x.slot === slot);
-                  return m ? card(m) : <div key={slot} className="h-[3.25rem] w-52" aria-hidden />;
+                  return m ? card(m) : <div key={slot} className="h-[3.25rem] w-60" aria-hidden />;
                 })}
               </div>
             </div>
