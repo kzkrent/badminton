@@ -5,7 +5,7 @@ import { useLocale, useTranslations } from "next-intl";
 import type { ParticipantFormState } from "@/app/actions/tournaments";
 import { createPlayerInline } from "@/app/actions/players";
 import type { Gender, Player } from "@/lib/players";
-import { isDoubles, lineupSlots, type Discipline, type Participant } from "@/lib/tournaments";
+import { lineupSlots, type Discipline, type Participant, type TournamentType } from "@/lib/tournaments";
 import { ParticipantLabel } from "./ParticipantLabel";
 import { PlayerForm } from "./PlayerForm";
 import { PlayerPicker } from "./PlayerPicker";
@@ -14,6 +14,7 @@ import { groupLetter } from "@/lib/groups";
 
 type Props = {
   discipline: Discipline;
+  type: TournamentType;
   players: Player[];
   participants: Participant[];
   addAction: (prev: ParticipantFormState, fd: FormData) => Promise<ParticipantFormState>;
@@ -27,6 +28,7 @@ type Props = {
 
 export function ParticipantsManager({
   discipline,
+  type,
   players,
   participants,
   addAction,
@@ -39,8 +41,9 @@ export function ParticipantsManager({
   const te = useTranslations("errors");
   const locale = useLocale();
   // Gender required in each slot (null = any); mixed pairs are entered as man + woman.
-  const slots: (Gender | null)[] = lineupSlots(discipline);
-  const doubles = isDoubles(discipline);
+  const slots: (Gender | null)[] = lineupSlots(discipline, type);
+  const doubles = slots.length === 2;
+  const groupLabel = (g: number) => (type === "royal" ? t("courtName", { n: g }) : t("groupName", { letter: groupLetter(g) }));
 
   const [extraPlayers, setExtraPlayers] = useState<Player[]>([]);
   const [selected, setSelected] = useState<(Player | null)[]>(slots.map(() => null));
@@ -158,10 +161,10 @@ export function ParticipantsManager({
                   className={`input w-auto py-1 ${p.group_no ? "" : "border-danger"}`}
                   aria-label={t("groupFor")}
                 >
-                  <option value="">{t("noGroup")}</option>
+                  <option value="">{t(type === "royal" ? "noCourt" : "noGroup")}</option>
                   {Array.from({ length: manualGroups }, (_, i) => i + 1).map((g) => (
                     <option key={g} value={g}>
-                      {t("groupName", { letter: groupLetter(g) })}
+                      {groupLabel(g)}
                     </option>
                   ))}
                 </select>

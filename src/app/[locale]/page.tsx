@@ -8,6 +8,7 @@ import { loadRatings } from "@/lib/rating-data";
 import { computeStandings, standingRules } from "@/lib/standings";
 import {
   MATCH_COLUMNS,
+  matchSides,
   PARTICIPANT_COLUMNS,
   participantName,
   TOURNAMENT_COLUMNS,
@@ -16,6 +17,7 @@ import {
   type Participant,
   type Tournament,
 } from "@/lib/tournaments";
+import { royalRounds } from "@/lib/royal";
 import { TournamentCard } from "@/components/TournamentCard";
 import { ORGANIZER_COLUMNS, type Organizer } from "@/lib/organizers";
 import { AnnouncementDetails } from "@/components/AnnouncementDetails";
@@ -73,7 +75,7 @@ export default async function HomePage({ params }: PageProps<"/[locale]">) {
 
   // Participants for recent results that aren't loaded yet.
   const known = new Map(focusParticipants.map((p) => [p.id, p]));
-  const missing = [...new Set(recent.flatMap((m) => [m.home_id, m.away_id]))].filter((id): id is string => !!id && !known.has(id));
+  const missing = [...new Set(recent.flatMap((m) => [m.home_id, m.away_id, m.home2_id, m.away2_id]))].filter((id): id is string => !!id && !known.has(id));
   if (missing.length) {
     const { data } = await supabase.from("participants").select(PARTICIPANT_COLUMNS).in("id", missing);
     for (const p of (data ?? []) as unknown as Participant[]) known.set(p.id, p);
@@ -146,7 +148,10 @@ export default async function HomePage({ params }: PageProps<"/[locale]">) {
             {live.map((x) => {
               const parts = focusParticipants.filter((p) => p.tournament_id === x.id);
               const ms = liveMatches.filter((m) => m.tournament_id === x.id);
-              const played = ms.filter((m) => m.games || m.walkover_winner_id).length;
+              // Later royal rounds aren't drawn yet, but their number is known; tie-break singles don't count.
+              const counted = ms.filter((m) => m.stage !== "royal_tie");
+              const played = counted.filter((m) => m.games || m.walkover_winner_id).length;
+              const total = x.type === "royal" ? (parts.length / 4) * 3 * royalRounds(parts.length) : counted.length;
               const leaderRow = computeStandings(parts.map((p) => p.id), ms, standingRules(x, parts)).rows[0];
               const leader = x.type === "league" && leaderRow?.place ? parts.find((p) => p.id === leaderRow.id) : undefined;
               return (
@@ -159,7 +164,7 @@ export default async function HomePage({ params }: PageProps<"/[locale]">) {
                           <span className="text-muted">({t("points", { points: leaderRow.points })})</span>
                         </p>
                       )}
-                      <p className="text-xs text-muted">{t("progress", { played, total: ms.length })}</p>
+                      <p className="text-xs text-muted">{t("progress", { played, total })}</p>
                     </div>
                   </TournamentCard>
                 </li>
@@ -174,8 +179,7 @@ export default async function HomePage({ params }: PageProps<"/[locale]">) {
           <h2 className="mb-3 text-lg font-semibold">{t("recent")}</h2>
           <ul className="card divide-y divide-border">
             {recent.map((m) => {
-              const home = known.get(m.home_id ?? "");
-              const away = known.get(m.away_id ?? "");
+              const [home, away] = matchSides(m, known);
               const tour = byTournament.get(m.tournament_id);
               if (!home || !away || !tour) return null;
               return (
@@ -183,7 +187,11 @@ export default async function HomePage({ params }: PageProps<"/[locale]">) {
                   <Link href={`/tournaments/${tour.id}`} className="block px-4 py-2 hover:bg-background">
                     <div className="text-xs text-muted">
                       {tournamentName(tour, locale)} ·{" "}
-                      {m.stage === "group" ? tt("tour", { n: m.tour }) : tt(m.stage === "plate" ? "tabPlate" : "tabPlayoff")}
+                      {m.stage === "group"
+                        ? tt("tour", { n: m.tour })
+                        : tour.type === "royal"
+                          ? `${tt("royalRound", { n: m.tour })} · ${tt("courtName", { n: m.group_no ?? 0 })}`
+                          : tt(m.stage === "plate" ? "tabPlate" : "tabPlayoff")}
                     </div>
                     <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-sm">
                       <span className="truncate font-medium">{participantName(home, locale)}</span>

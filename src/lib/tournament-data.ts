@@ -2,6 +2,7 @@ import { createClient } from "./supabase/server";
 import { addMatches, emptyRecord, type PlayerRecord } from "./player-stats";
 import { computeStandings, standingRules } from "./standings";
 import { finalPlaces } from "./stages";
+import { royalPlaces } from "./royal";
 import {
   MATCH_COLUMNS,
   PARTICIPANT_COLUMNS,
@@ -60,14 +61,18 @@ export async function loadPlayerHistory(playerId: string) {
   const history: PlayerTournament[] = ((ts ?? []) as Tournament[]).map((tournament) => {
     const participant = mine.find((p) => p.tournament_id === tournament.id)!;
     const tMatches = matches.filter((m) => m.tournament_id === tournament.id);
+    // Short singles that settle a tie on a royal court aren't matches of their own.
+    const counted = tMatches.filter((m) => m.stage !== "royal_tie");
     const members = allParticipants.filter((p) => p.tournament_id === tournament.id);
     const rules = standingRules(tournament, members);
     const place =
       tournament.type === "groups_playoff"
         ? finalPlaces(members, tMatches, rules).get(participant.id)
-        : computeStandings(members.map((p) => p.id), tMatches, rules).rows.find((r) => r.id === participant.id)?.place;
-    const record = addMatches(emptyRecord(), participant.id, tMatches);
-    addMatches(total, participant.id, tMatches);
+        : tournament.type === "royal"
+          ? royalPlaces(tMatches, members.length, tournament.game_target).get(participant.id)
+          : computeStandings(members.map((p) => p.id), tMatches, rules).rows.find((r) => r.id === participant.id)?.place;
+    const record = addMatches(emptyRecord(), participant.id, counted);
+    addMatches(total, participant.id, counted);
     return {
       tournament,
       participant,

@@ -5,9 +5,10 @@ import { getStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { loadTournament } from "@/lib/tournament-data";
 import { PLAYER_COLUMNS, type Player } from "@/lib/players";
-import { canEdit, isPreStart, participantName, type Match, type MatchFormat } from "@/lib/tournaments";
+import { canEdit, isPreStart, matchSides, participantName, type Match, type MatchFormat } from "@/lib/tournaments";
 import { groupLetter } from "@/lib/groups";
 import { DEFAULT_PLATE_RULES, roundKey, rulesFor } from "@/lib/playoff";
+import { currentRound, isRoyalSize, royalRounds, tieTarget } from "@/lib/royal";
 import { bracketMembers, groupTables, inStage } from "@/lib/stages";
 import { ORGANIZER_COLUMNS, type Organizer } from "@/lib/organizers";
 import {
@@ -24,6 +25,7 @@ import {
   setLots,
   setParticipantGroup,
   buildPlayoffStage,
+  buildRoyalRound,
   announceTournament,
   unannounceTournament,
 } from "@/app/actions/tournaments";
@@ -61,9 +63,12 @@ export default async function ManageTournamentPage({ params }: PageProps<"/[loca
 
   // Result editors: league — by tour; groups — by group and tour; playoff — by round with its own format.
   const isGroups = tournament.type === "groups_playoff";
+  const isRoyal = tournament.type === "royal";
+  const royalTotal = royalRounds(participants.length);
+  const royalRound = currentRound(matches);
   const groupMatches = inStage(matches, "group");
   const playoffMatches = inStage(matches, "playoff");
-  type Block = { key: string; title: string; matches: Match[]; format: (m: Match) => MatchFormat };
+  type Block = { key: string; title: string; matches: Match[]; format: (m: Match) => MatchFormat; caption?: (m: Match) => string | undefined };
   const groupFormat = () => tournament.match_format;
   const blocks: Block[] = [];
   const groupNos = isGroups ? [...new Set(groupMatches.map((m) => m.group_no ?? 0))].sort((a, b) => a - b) : [0];
@@ -101,6 +106,20 @@ export default async function ManageTournamentPage({ params }: PageProps<"/[loca
           format: () => rules.match_format,
         });
       }
+    }
+  }
+
+  // Royal format: by round and court, tie-break singles after the court's games.
+  const royalMatches = [...inStage(matches, "royal"), ...inStage(matches, "royal_tie")];
+  for (let r = 1; r <= royalRound; r++) {
+    for (const court of [...new Set(royalMatches.filter((m) => m.tour === r).map((m) => m.group_no ?? 0))].sort((a, b) => a - b)) {
+      blocks.push({
+        key: `royal${r}-${court}`,
+        title: `${t("royalRound", { n: r })} · ${t("courtName", { n: court })}`,
+        matches: royalMatches.filter((m) => m.tour === r && m.group_no === court),
+        format: () => "one_game",
+        caption: (m) => (m.stage === "royal_tie" ? t("royalSingle", { target: tieTarget(r, court, royalTotal) }) : undefined),
+      });
     }
   }
 
@@ -162,15 +181,21 @@ export default async function ManageTournamentPage({ params }: PageProps<"/[loca
 
       <div>
         <h2 className="mb-3 text-lg font-semibold">{t("participantsCount", { count: participants.length })}</h2>
+        {isDraft && isRoyal && !isRoyalSize(participants.length) && (
+          <p className="mb-3 text-sm text-amber-600 dark:text-amber-400">{t("err_royalCount")}</p>
+        )}
         {isDraft ? (
           <ParticipantsManager
             discipline={tournament.discipline}
+            type={tournament.type}
             players={players}
             participants={participants}
             addAction={addParticipant.bind(null, id)}
             removeAction={removeParticipant.bind(null, id)}
             renameAction={updateTeamNames.bind(null, id)}
-            manualGroups={isGroups && tournament.group_seeding === "manual" ? (tournament.groups_count ?? 2) : 0}
+            manualGroups={
+              tournament.group_seeding !== "manual" ? 0 : isGroups ? (tournament.groups_count ?? 2) : isRoyal ? Math.min(8, Math.ceil(participants.length / 4)) : 0
+            }
             setGroup={setParticipantGroup.bind(null, id)}
           />
         ) : (
@@ -182,7 +207,7 @@ export default async function ManageTournamentPage({ params }: PageProps<"/[loca
                 </span>
                 {p.withdrawn && <span className="text-xs text-danger">{t("withdrawn")}</span>}
                 {p.player2 && <TeamNameEditor participant={p} save={updateTeamNames.bind(null, id, p.id)} />}
-                {tournament.status === "active" && (
+                {tournament.status === "active" && !isRoyal && (
                   <WithdrawButton
                     key={String(p.withdrawn)}
                     name={participantName(p, locale)}
@@ -218,6 +243,11 @@ export default async function ManageTournamentPage({ params }: PageProps<"/[loca
           reopen={reopenTournament.bind(null, id)}
           buildPlayoff={isGroups ? buildPlayoffStage.bind(null, id) : undefined}
           playoffBuilt={playoffMatches.length > 0}
+          nextRound={
+            isRoyal && royalRound > 0 && royalRound < royalTotal
+              ? { n: royalRound + 1, action: buildRoyalRound.bind(null, id) }
+              : undefined
+          }
           remove={deleteTournament.bind(null, id)}
         />
       </div>
@@ -236,8 +266,7 @@ export default async function ManageTournamentPage({ params }: PageProps<"/[loca
                 <h3 className="border-b border-border bg-background px-4 py-2 text-sm font-semibold">{b.title}</h3>
                 <div className="divide-y divide-border">
                   {b.matches.map((m) => {
-                    const home = byId.get(m.home_id ?? "");
-                    const away = byId.get(m.away_id ?? "");
+                    const [home, away] = matchSides(m, byId);
                     if (!home || !away) {
                       return (
                         <p key={m.id} className="px-4 py-3 text-sm text-muted">
@@ -252,6 +281,7 @@ export default async function ManageTournamentPage({ params }: PageProps<"/[loca
                           home={home}
                           away={away}
                           format={b.format(m)}
+                          caption={b.caption?.(m)}
                           save={saveResult.bind(null, m.id)}
                           clear={clearResult.bind(null, m.id)}
                         />

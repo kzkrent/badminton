@@ -21,6 +21,8 @@ type MatchRow = {
   position: number;
   home_id: string;
   away_id: string;
+  home2_id: string | null;
+  away2_id: string | null;
   games: Game[] | null;
 };
 
@@ -32,7 +34,8 @@ export const loadRatings = cache(async () => {
     supabase.from("participants").select("id, player1_id, player2_id"),
     supabase
       .from("matches")
-      .select("id, tournament_id, stage, tour, position, home_id, away_id, games")
+      .select("id, tournament_id, stage, tour, position, home_id, away_id, home2_id, away2_id, games")
+      .neq("stage", "royal_tie")
       .not("games", "is", null)
       .is("walkover_winner_id", null),
     supabase.from("players").select("id, rating, gender"),
@@ -47,7 +50,8 @@ export const loadRatings = cache(async () => {
   const when = (t: TournamentRow) => t.starts_on ?? t.created_at.slice(0, 10);
 
   const genderOf = new Map(((players ?? []) as { id: string; gender: "M" | "F" }[]).map((p) => [p.id, p.gender]));
-  const genders = (participantId: string) => side(participantId).map((id) => genderOf.get(id) ?? "M");
+  const sidePlayers = (id: string, partner: string | null) => [...side(id), ...(partner ? side(partner) : [])];
+  const genders = (ids: string[]) => ids.map((id) => genderOf.get(id) ?? "M");
 
   const matches: RatingMatch[] = ((ms ?? []) as MatchRow[])
     .filter((m) => tournaments.has(m.tournament_id) && m.games?.length)
@@ -63,15 +67,19 @@ export const loadRatings = cache(async () => {
         a.position - b.position
       );
     })
-    .map((m) => ({
-      id: m.id,
-      tournamentId: m.tournament_id,
-      category: matchCategory(tournaments.get(m.tournament_id)!.discipline, genders(m.home_id), genders(m.away_id)),
-      home: side(m.home_id),
-      away: side(m.away_id),
-      games: m.games!,
-      weight: Number(tournaments.get(m.tournament_id)!.rating_weight ?? 1),
-    }))
+    .map((m) => {
+      const home = sidePlayers(m.home_id, m.home2_id);
+      const away = sidePlayers(m.away_id, m.away2_id);
+      return {
+        id: m.id,
+        tournamentId: m.tournament_id,
+        category: matchCategory(tournaments.get(m.tournament_id)!.discipline, genders(home), genders(away)),
+        home,
+        away,
+        games: m.games!,
+        weight: Number(tournaments.get(m.tournament_id)!.rating_weight ?? 1),
+      };
+    })
     .filter((m) => m.home.length && m.away.length);
 
   const seeds = new Map(

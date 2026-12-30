@@ -2,8 +2,11 @@ import { groupOutPlaces, playoffPlaces, type GroupRow } from "./playoff";
 import { matchWinner, type MatchLike } from "./scoring";
 import { computeStandings, type StandingRules } from "./standings";
 
-/** group — round robin; playoff — the main bracket; plate — bracket B for those who didn't reach it. */
-export type Stage = "group" | "playoff" | "plate";
+/**
+ * group — round robin; playoff — the main bracket; plate — bracket B for those who didn't reach it;
+ * royal — games with rotating partners; royal_tie — singles that settle a tie on a royal court.
+ */
+export type Stage = "group" | "playoff" | "plate" | "royal" | "royal_tie";
 
 type GroupMember = { id: string; group_no: number | null };
 type GroupMatch = MatchLike & { stage: Stage; group_no: number | null };

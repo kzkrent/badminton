@@ -10,6 +10,7 @@ import { ParticipantLabel } from "@/components/ParticipantLabel";
 import { StandingsTable } from "@/components/StandingsTable";
 import { FilteredSchedule } from "@/components/FilteredSchedule";
 import { LiveRefresh } from "@/components/LiveRefresh";
+import { RoyalView } from "@/components/RoyalView";
 import { GroupsPlayoffView } from "@/components/GroupsPlayoffView";
 import { AnnouncementDetails } from "@/components/AnnouncementDetails";
 import { isPreStart } from "@/lib/tournaments";
@@ -86,6 +87,8 @@ export default async function TournamentPage({ params }: PageProps<"/[locale]/to
           {tournament.status === "active" && <LiveRefresh tournamentId={id} />}
           {tournament.type === "groups_playoff" ? (
             <GroupsPlayoffView tournament={tournament} participants={participants} matches={matches} locale={locale} />
+          ) : tournament.type === "royal" ? (
+            <RoyalView tournament={tournament} participants={participants} matches={matches} locale={locale} />
           ) : (
             <>
               <h2 className="mb-3 text-lg font-semibold">{ts("title")}</h2>

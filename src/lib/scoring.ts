@@ -18,7 +18,7 @@ export function isValidGame([h, a]: Game, { target, balance, cap }: GameRules): 
 export type MatchError = { code: "game"; index: number } | { code: "count" };
 
 /** Most games a match of this format can have. */
-export const maxGames = (format: MatchFormat) => (format === "best_of_three" ? 3 : 2);
+export const maxGames = (format: MatchFormat) => (format === "best_of_three" ? 3 : format === "one_game" ? 1 : 2);
 
 /**
  * Validates a whole match.
@@ -29,6 +29,7 @@ export function validateMatch(games: Game[], format: MatchFormat, rules: GameRul
   const bad = games.findIndex((g) => !isValidGame(g, rules));
   if (bad >= 0) return { code: "game", index: bad };
 
+  if (format === "one_game") return games.length === 1 ? null : { code: "count" };
   if (format === "two_games") return games.length === 2 ? null : { code: "count" };
 
   const need = 2;
@@ -47,6 +48,9 @@ export type MatchLike = {
   away_id: string | null;
   games: Game[] | null;
   walkover_winner_id: string | null;
+  /** Partners, royal format only (SPEC 5.7): such a match is a single game */
+  home2_id?: string | null;
+  away2_id?: string | null;
 };
 
 export type Outcome = {
@@ -91,9 +95,10 @@ export function matchPoints(homeGames: number, awayGames: number, points = DEFAU
 export function outcome(m: MatchLike, points = DEFAULT_POINTS): Outcome | null {
   if (m.walkover_winner_id) {
     const homeWins = m.walkover_winner_id === m.home_id;
+    const games = m.home2_id ? 1 : 2;
     return {
-      homeGames: homeWins ? 2 : 0,
-      awayGames: homeWins ? 0 : 2,
+      homeGames: homeWins ? games : 0,
+      awayGames: homeWins ? 0 : games,
       homePoints: homeWins ? points.win20 : 0,
       awayPoints: homeWins ? 0 : points.win20,
       homeShuttles: 0,
@@ -114,7 +119,10 @@ export function outcome(m: MatchLike, points = DEFAULT_POINTS): Outcome | null {
 
 /** Display score, e.g. "21:15, 18:21, 21:19"; a walkover shows as the match score 2:0. */
 export function displayGames(m: MatchLike): Game[] | null {
-  if (m.walkover_winner_id) return [m.walkover_winner_id === m.home_id ? [2, 0] : [0, 2]];
+  if (m.walkover_winner_id) {
+    const games = m.home2_id ? 1 : 2;
+    return [m.walkover_winner_id === m.home_id ? [games, 0] : [0, games]];
+  }
   return m.games?.length ? m.games : null;
 }
 

@@ -10,7 +10,8 @@ import { groupLetter } from "@/lib/groups";
 import { DEFAULT_PLATE_RULES, roundKey, rulesFor } from "@/lib/playoff";
 import { bracketMembers, inStage } from "@/lib/stages";
 import { fullName } from "@/lib/players";
-import { participantName, tournamentName, type Match, type MatchFormat, type Participant } from "@/lib/tournaments";
+import { currentRound, royalRounds, tieTarget } from "@/lib/royal";
+import { matchSides, participantName, tournamentName, type Match, type MatchFormat, type Participant } from "@/lib/tournaments";
 import { PrintButton } from "@/components/PrintButton";
 
 const PER_PAGE = 5;
@@ -35,6 +36,9 @@ export default async function ScoresheetsPage({ params, searchParams }: PageProp
   const groupMatches = inStage(matches, "group");
   const playoff = inStage(matches, "playoff");
   const plate = inStage(matches, "plate");
+  const royal = [...inStage(matches, "royal"), ...inStage(matches, "royal_tie")];
+  const royalTotal = royalRounds(participants.length);
+  const royalOptions = Array.from({ length: currentRound(matches) }, (_, i) => i + 1);
   const rounds = Math.max(0, ...playoff.map((m) => m.tour));
   const plateRounds = Math.max(0, ...plate.map((m) => m.tour));
 
@@ -46,9 +50,10 @@ export default async function ScoresheetsPage({ params, searchParams }: PageProp
   const selTours = list(sp.t).map(Number);
   const selGroups = list(sp.g).map(Number);
   const selRounds = list(sp.r).map(Number);
+  const selRoyal = list(sp.k).map(Number);
   const selPlate = list(sp.b).map(Number);
   const includePlayed = sp.all === "1";
-  const anyFilter = selTours.length + selGroups.length + selRounds.length + selPlate.length > 0;
+  const anyFilter = selTours.length + selGroups.length + selRounds.length + selPlate.length + selRoyal.length > 0;
 
   const decided = (m: Match) => !!m.games?.length || !!m.walkover_winner_id;
   // No filter → everything. Tour/group filters pick group-stage matches; round filters pick bracket matches.
@@ -68,6 +73,9 @@ export default async function ScoresheetsPage({ params, searchParams }: PageProp
     ...plate
       .filter((m) => !anyFilter || selPlate.includes(m.tour))
       .sort((a, b) => a.tour - b.tour || (a.slot ?? 0) - (b.slot ?? 0)),
+    ...royal
+      .filter((m) => !anyFilter || selRoyal.includes(m.tour))
+      .sort((a, b) => a.tour - b.tour || (a.group_no ?? 0) - (b.group_no ?? 0) || a.position - b.position),
   ].filter((m) => includePlayed || !decided(m));
 
   const byId = new Map(participants.map((p) => [p.id, p]));
@@ -76,7 +84,13 @@ export default async function ScoresheetsPage({ params, searchParams }: PageProp
     return key === "third" ? tt("placeMatch", { place: bracketMembers(playoff).size + 3 }) : tt(`round_${key}`);
   };
   const label = (m: Match) =>
-    m.stage === "playoff"
+    m.stage === "royal" || m.stage === "royal_tie"
+      ? [
+          tt("royalRound", { n: m.tour }),
+          tt("courtName", { n: m.group_no ?? 0 }),
+          ...(m.stage === "royal_tie" ? [tt("royalSingleShort")] : []),
+        ].join(" · ")
+      : m.stage === "playoff"
       ? tt(`round_${roundKey(m.tour, rounds, m.slot ?? 0)}`)
       : m.stage === "plate"
         ? `${tt("tabPlate")} · ${plateRound(m)}`
@@ -90,6 +104,15 @@ export default async function ScoresheetsPage({ params, searchParams }: PageProp
         ? (tournament.plate_settings ?? DEFAULT_PLATE_RULES)
         : tournament;
   const formatLine = (m: Match) => {
+    if (m.stage === "royal_tie") {
+      return [tt("summaryRoyalGame", { target: tieTarget(m.tour, m.group_no ?? 0, royalTotal) }), tt("summaryNoBalance")].join(" · ");
+    }
+    if (m.stage === "royal") {
+      return [
+        tt("summaryRoyalGame", { target: tournament.game_target }),
+        tournament.balance ? tt("summaryBalance", { cap: tournament.balance_cap ?? 0 }) : tt("summaryNoBalance"),
+      ].join(" · ");
+    }
     const r = rules(m);
     return [
       tt("summaryGame", { format: tt(`format_${r.match_format as MatchFormat}`), target: r.game_target }),
@@ -154,6 +177,12 @@ export default async function ScoresheetsPage({ params, searchParams }: PageProp
               {roundOptions.map((r) => chip("r", r, selRounds.includes(r), tt(`round_${roundKey(r, rounds)}`)))}
             </div>
           )}
+          {royalOptions.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-muted">{t("rounds")}:</span>
+              {royalOptions.map((r) => chip("k", r, selRoyal.includes(r), tt("royalRound", { n: r })))}
+            </div>
+          )}
           {plateOptions.length > 0 && (
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-muted">{tt("tabPlate")}:</span>
@@ -175,7 +204,9 @@ export default async function ScoresheetsPage({ params, searchParams }: PageProp
         <div className="mx-auto w-full max-w-[194mm] overflow-x-auto bg-white text-black shadow print:max-w-none print:shadow-none">
           {chosen.map((m, i) => {
             const bestOfThree = rules(m).match_format === "best_of_three";
-            const games = bestOfThree ? [1, 2, 3] : [1, 2];
+            const oneGame = m.stage === "royal" || m.stage === "royal_tie";
+            const games = oneGame ? [1] : bestOfThree ? [1, 2, 3] : [1, 2];
+            const sides = matchSides(m, byId);
             return (
               <article
                 key={m.id}
@@ -210,17 +241,19 @@ export default async function ScoresheetsPage({ params, searchParams }: PageProp
                             {g === 3 && <div className="font-normal">{t("ifTied")}</div>}
                           </th>
                         ))}
-                        <th className="border-2 border-black px-1 py-0.5 font-bold whitespace-nowrap">{t("total")}</th>
+                        {!oneGame && (
+                          <th className="border-2 border-black px-1 py-0.5 font-bold whitespace-nowrap">{t("total")}</th>
+                        )}
                       </tr>
                     </thead>
                     <tbody>
-                      {[m.home_id, m.away_id].map((pid, row) => (
+                      {sides.map((p, row) => (
                         <tr key={row}>
-                          <td className="max-w-[90mm] border border-black px-2 py-1">{team(byId.get(pid ?? ""))}</td>
+                          <td className="max-w-[90mm] border border-black px-2 py-1">{team(p)}</td>
                           {games.map((g) => (
                             <td key={g} className="h-10 w-[17mm] border border-black" />
                           ))}
-                          <td className="w-[17mm] border-2 border-black" />
+                          {!oneGame && <td className="w-[17mm] border-2 border-black" />}
                         </tr>
                       ))}
                     </tbody>
@@ -233,8 +266,7 @@ export default async function ScoresheetsPage({ params, searchParams }: PageProp
 
                 <div className="flex flex-wrap items-center gap-x-5 text-[9pt]">
                   <b>{t("noShow")}:</b>
-                  {[m.home_id, m.away_id].map((pid, row) => {
-                    const p = byId.get(pid ?? "");
+                  {sides.map((p, row) => {
                     return (
                       <span key={row} className="flex min-w-0 items-center gap-1.5">
                         <span className="inline-block h-3.5 w-3.5 shrink-0 border border-black" />

@@ -20,6 +20,8 @@ type Props = {
   /** groups_playoff: build (or rebuild) the bracket from the group standings */
   buildPlayoff?: Action;
   playoffBuilt?: boolean;
+  /** royal: draw the next round, if there is one left */
+  nextRound?: { n: number; action: Action };
 };
 
 function ActionButton({
@@ -46,7 +48,11 @@ function ActionButton({
           state.error === "hasResults" ||
           state.error === "groupsNotFinished" ||
           state.error === "playoffHasResults" ||
-          state.error === "needLot"
+          state.error === "needLot" ||
+          state.error === "royalCount" ||
+          state.error === "courtSetup" ||
+          state.error === "roundNotFinished" ||
+          state.error === "needSingles"
         ? t(`err_${state.error}`)
         : te(state.error);
 
@@ -79,6 +85,7 @@ export function StatusActions({
   remove,
   buildPlayoff,
   playoffBuilt,
+  nextRound,
 }: Props) {
   const t = useTranslations("tournaments");
 
@@ -98,9 +105,23 @@ export function StatusActions({
           variant={playoffBuilt ? "btn-secondary" : "btn-primary"}
         />
       )}
+      {status === "active" && nextRound && (
+        <ActionButton
+          key={nextRound.n}
+          action={nextRound.action}
+          label={t("buildRound", { n: nextRound.n })}
+          hint={t("buildRoundHint")}
+          variant="btn-primary"
+        />
+      )}
       {status === "active" && (
         <>
-          <ActionButton action={finish} label={t("finish")} confirmText={t("finishConfirm")} variant="btn-primary" />
+          <ActionButton
+            action={finish}
+            label={t("finish")}
+            confirmText={t("finishConfirm")}
+            variant={nextRound ? "btn-secondary" : "btn-primary"}
+          />
           <ActionButton action={backToDraft} label={t("backToDraft")} hint={t("backToDraftHint")} />
         </>
       )}

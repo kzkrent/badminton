@@ -31,6 +31,13 @@ describe("validateLineup", () => {
     expect(validateLineup("ANY", [m1, m1])).toBe("samePlayer");
   });
 
+  it("royal format: players enter alone", () => {
+    expect(validateLineup("ANY", [f1], "royal")).toBeNull();
+    expect(validateLineup("MM", [m1], "royal")).toBeNull();
+    expect(validateLineup("MM", [f1], "royal")).toBe("gender");
+    expect(validateLineup("ANY", [m1, f1], "royal")).toBe("size");
+  });
+
   it("rejects wrong size and duplicates", () => {
     expect(validateLineup("M", [m1, m2])).toBe("size");
     expect(validateLineup("MM", [m1])).toBe("size");

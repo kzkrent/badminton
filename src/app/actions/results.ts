@@ -6,11 +6,12 @@ import { createClient } from "@/lib/supabase/server";
 import { matchWinner, maxGames, validateMatch, type Game } from "@/lib/scoring";
 import { DEFAULT_PLATE_RULES, loserTarget, roundKey, rulesFor, winnerTarget, type PlayoffSettings } from "@/lib/playoff";
 import type { Stage } from "@/lib/stages";
+import { courtTable, royalRounds, tieGames, tieTarget, type RoyalMatch } from "@/lib/royal";
 import { applyWithdrawals, undoWithdrawal, type WithdrawMatch } from "@/lib/withdraw";
 import type { MatchFormat, Tournament } from "@/lib/tournaments";
 
 export type ResultState = {
-  error?: "forbidden" | "generic" | "count" | "game" | "empty" | "notReady" | "nextPlayed";
+  error?: "forbidden" | "generic" | "count" | "game" | "empty" | "notReady" | "nextPlayed" | "nextRound";
   gameIndex?: number;
   saved?: number;
 };
@@ -18,6 +19,8 @@ export type ResultState = {
 export type WithdrawState = { error?: "forbidden" | "generic" | "nextPlayed" };
 
 type Rules = { match_format: MatchFormat; game_target: number; balance: boolean; balance_cap: number | null };
+
+const isRoyal = (stage: Stage) => stage === "royal" || stage === "royal_tie";
 
 type EditMatch = {
   id: string;
@@ -55,7 +58,17 @@ async function loadForEdit(matchId: string) {
 
   let rules: Rules = t;
   let rounds = 0;
-  if (match.stage !== "group") {
+  if (isRoyal(match.stage)) {
+    const { count } = await supabase
+      .from("participants")
+      .select("id", { count: "exact", head: true })
+      .eq("tournament_id", match.tournament_id);
+    rounds = royalRounds(count ?? 0);
+    rules =
+      match.stage === "royal"
+        ? { ...t, match_format: "one_game" }
+        : { match_format: "one_game", game_target: tieTarget(match.tour, match.group_no ?? 0, rounds), balance: false, balance_cap: null };
+  } else if (match.stage !== "group") {
     const { data: last } = await supabase
       .from("matches")
       .select("tour")
@@ -78,7 +91,7 @@ type Ctx = NonNullable<Awaited<ReturnType<typeof loadForEdit>>>;
 /** Next matches of the same bracket fed by this one (winner → next round, semifinal loser → 3rd-place match). */
 async function feeds(ctx: Ctx) {
   const { supabase, match, t, rounds } = ctx;
-  if (match.stage === "group" || match.slot === null) return [];
+  if (match.stage === "group" || isRoyal(match.stage) || match.slot === null) return [];
   const targets = [
     { kind: "winner" as const, at: winnerTarget(match.tour, match.slot, rounds) },
     { kind: "loser" as const, at: loserTarget(match.tour, match.slot, rounds, t.third_place) },
@@ -166,6 +179,61 @@ async function voidLots({ supabase, match }: Ctx) {
   await query;
 }
 
+/**
+ * A changed result changes who goes up and down (SPEC 5.7): the next round is dropped to be drawn again,
+ * unless it already has results.
+ */
+async function dropLaterRounds({ supabase, match }: Ctx): Promise<ResultState | null> {
+  const { count: played } = await supabase
+    .from("matches")
+    .select("id", { count: "exact", head: true })
+    .eq("tournament_id", match.tournament_id)
+    .gt("tour", match.tour)
+    .or("games.not.is.null,walkover_winner_id.not.is.null");
+  if (played) return { error: "nextRound" };
+  const { error } = await supabase.from("matches").delete().eq("tournament_id", match.tournament_id).gt("tour", match.tour);
+  return error ? { error: "generic" } : null;
+}
+
+/** Creates the singles a royal court needs after its last game, and removes those no longer needed. */
+async function syncTies({ supabase, match, t, rounds }: Ctx) {
+  const { data } = await supabase
+    .from("matches")
+    .select("id, stage, tour, group_no, slot, home_id, home2_id, away_id, away2_id, games, walkover_winner_id")
+    .eq("tournament_id", match.tournament_id)
+    .eq("tour", match.tour)
+    .eq("group_no", match.group_no);
+  const matches = (data ?? []) as (RoyalMatch & { id: string })[];
+  const needed = tieGames(courtTable(matches, match.tour, match.group_no ?? 0, rounds, t.game_target));
+  const pair = (m: { home_id: string | null; away_id: string | null }) => [m.home_id, m.away_id].sort().join();
+  const singles = matches.filter((m) => m.stage === "royal_tie");
+  const wanted = new Set(needed.map(pair));
+  const extra = singles.filter((m) => !wanted.has(pair(m)));
+  if (extra.length) {
+    const { error } = await supabase.from("matches").delete().in("id", extra.map((m) => m.id));
+    if (error) return false;
+  }
+  const kept = singles.filter((m) => wanted.has(pair(m)));
+  const have = new Set(kept.map(pair));
+  const used = new Set(kept.map((m) => m.slot));
+  const free = [1, 2, 3, 4, 5, 6].filter((s) => !used.has(s));
+  const rows = needed
+    .filter((n) => !have.has(pair(n)))
+    .map((n, i) => ({
+      ...n,
+      tournament_id: match.tournament_id,
+      stage: "royal_tie",
+      tour: match.tour,
+      group_no: match.group_no,
+      slot: free[i],
+      position: 1000 + (match.group_no ?? 0) * 10 + free[i],
+    }));
+  if (!rows.length) return true;
+  const { error } = await supabase.from("matches").insert(rows);
+  // 23505: someone saving at the same moment has already created them.
+  return !error || error.code === "23505";
+}
+
 /** Withdraws a participant: results so far stay, every unplayed match is lost by walkover (SPEC 5.4). */
 export async function withdrawParticipant(tournamentId: string, participantId: string): Promise<WithdrawState> {
   if (!(await getStaff())) return { error: "forbidden" };
@@ -232,12 +300,20 @@ export async function saveResult(matchId: string, prev: ResultState, fd: FormDat
     update = { games, walkover_winner_id: null };
   }
 
-  if (match.stage !== "group") {
+  if (isRoyal(match.stage)) {
+    const blocked = await dropLaterRounds(ctx);
+    if (blocked) return blocked;
+  } else if (match.stage !== "group") {
     const blocked = await propagate(ctx, matchWinner({ ...match, ...update }));
     if (blocked) return blocked;
   }
   const { error } = await supabase.from("matches").update({ ...update, withdrawal: false }).eq("id", matchId);
   if (error) return { error: "generic" };
+  if (isRoyal(match.stage)) {
+    const synced = match.stage === "royal_tie" || (await syncTies(ctx));
+    revalidatePath("/[locale]", "layout");
+    return synced ? { saved: (prev.saved ?? 0) + 1 } : { error: "generic" };
+  }
   await voidLots(ctx);
   // The next opponent may have withdrawn already.
   if (match.stage !== "group" && !(await settleWithdrawals(supabase, match.tournament_id))) return { error: "generic" };
@@ -248,11 +324,13 @@ export async function saveResult(matchId: string, prev: ResultState, fd: FormDat
 export async function clearResult(matchId: string): Promise<ResultState> {
   const ctx = await loadForEdit(matchId);
   if (!ctx) return { error: "forbidden" };
+  const royal = isRoyal(ctx.match.stage);
   if (ctx.match.stage !== "group") {
-    const blocked = await propagate(ctx, null);
+    const blocked = await (royal ? dropLaterRounds(ctx) : propagate(ctx, null));
     if (blocked) return blocked;
   }
   await ctx.supabase.from("matches").update({ games: null, walkover_winner_id: null, withdrawal: false }).eq("id", matchId);
+  if (ctx.match.stage === "royal") await syncTies(ctx);
   await voidLots(ctx);
   revalidatePath("/[locale]", "layout"); // home shows recent results
   return {};

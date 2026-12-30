@@ -36,11 +36,19 @@ export function MatchResultEditor({ match, home, away, format, save, clear, capt
   const error =
     shown === "game"
       ? t("err_game", { n: (state.gameIndex ?? 0) + 1 })
-      : shown === "count" || shown === "empty" || shown === "nextPlayed" || shown === "notReady"
+      : shown === "count" || shown === "empty" || shown === "nextPlayed" || shown === "nextRound" || shown === "notReady"
         ? t(`err_${shown}`)
         : shown
           ? te(shown)
           : null;
+
+  // Royal pairs change every game: show both names in full rather than photos and a cut line.
+  const side = (p: Participant) =>
+    format === "one_game" ? (
+      <span className="font-medium">{participantName(p, locale)}</span>
+    ) : (
+      <ParticipantLabel participant={p} locale={locale} size={24} />
+    );
 
   const scoreInput = (name: string, value: number | undefined, label: string) => (
     <input
@@ -68,10 +76,10 @@ export function MatchResultEditor({ match, home, away, format, save, clear, capt
     >
       {caption && <p className="text-xs font-medium text-muted">{caption}</p>}
       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-sm">
-        <ParticipantLabel participant={home} locale={locale} size={24} />
+        {side(home)}
         <span className="text-xs text-muted">—</span>
         <span className="flex min-w-0 justify-end text-right">
-          <ParticipantLabel participant={away} locale={locale} size={24} />
+          {side(away)}
         </span>
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">

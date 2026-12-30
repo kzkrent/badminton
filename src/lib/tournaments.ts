@@ -6,19 +6,23 @@ import type { TieBreak } from "./standings";
 
 /** ANY — pairs of any composition (M+M, F+F or M+F) in one tournament. */
 export type Discipline = "M" | "F" | "MF" | "MM" | "FF" | "ANY";
-export type MatchFormat = "two_games" | "best_of_three";
+/** one_game — only in the royal format, never stored */
+export type MatchFormat = "two_games" | "best_of_three" | "one_game";
+export type TournamentType = "league" | "groups_playoff" | "royal";
 export type TournamentStatus = "draft" | "announced" | "active" | "finished";
 
 /** Before the draw: participants and format can still change. */
 export const isPreStart = (s: TournamentStatus) => s === "draft" || s === "announced";
 
 export const DISCIPLINES: Discipline[] = ["M", "F", "MF", "MM", "FF", "ANY"];
+/** Royal format: who plays; the pairs change every game */
+export const ROYAL_DISCIPLINES: Discipline[] = ["ANY", "MM", "FF"];
 
 export type Tournament = {
   id: string;
   name_ru: string;
   name_en: string | null;
-  type: "league" | "groups_playoff";
+  type: TournamentType;
   rounds: 1 | 2;
   discipline: Discipline;
   match_format: MatchFormat;
@@ -65,7 +69,7 @@ export type Participant = {
   tournament_id: string;
   team_name: string | null;
   team_name_en: string | null;
-  /** groups_playoff: 1-based group */
+  /** groups_playoff: 1-based group; royal: court of the first round */
   group_no: number | null;
   withdrawn: boolean;
   /** draw of lots among fully tied, 1 = highest */
@@ -86,7 +90,11 @@ export type Match = {
   home_id: string | null;
   away_id: string | null;
   stage: Stage;
+  /** royal: court (tour = round) */
   group_no: number | null;
+  /** partners of home / away, royal only */
+  home2_id: string | null;
+  away2_id: string | null;
   /** brackets: position in the round (tour = round); slot 1 of the last round is the 3rd-place match */
   slot: number | null;
   games: [number, number][] | null;
@@ -95,7 +103,7 @@ export type Match = {
   withdrawal: boolean;
 };
 
-export const MATCH_COLUMNS = "id, tour, position, home_id, away_id, games, walkover_winner_id, stage, group_no, slot, withdrawal";
+export const MATCH_COLUMNS = "id, tour, position, home_id, away_id, home2_id, away2_id, games, walkover_winner_id, stage, group_no, slot, withdrawal";
 
 export const isDoubles = (d: Discipline) => d !== "M" && d !== "F";
 
@@ -111,11 +119,16 @@ const LINEUP: Record<Discipline, (Gender | null)[]> = {
 
 export type LineupError = "size" | "gender" | "samePlayer";
 
-/** Gender each player slot must have when picking a lineup; null = any. */
-export const lineupSlots = (d: Discipline) => LINEUP[d];
+/** Gender each player slot must have when picking a lineup; null = any. In the royal format players enter alone. */
+export const lineupSlots = (d: Discipline, type: TournamentType = "league") =>
+  type === "royal" ? LINEUP[d].slice(0, 1) : LINEUP[d];
 
-export function validateLineup(discipline: Discipline, players: Pick<Player, "id" | "gender">[]): LineupError | null {
-  const need = LINEUP[discipline];
+export function validateLineup(
+  discipline: Discipline,
+  players: Pick<Player, "id" | "gender">[],
+  type?: TournamentType,
+): LineupError | null {
+  const need = lineupSlots(discipline, type);
   if (players.length !== need.length) return "size";
   if (players.length === 2 && players[0].id === players[1].id) return "samePlayer";
   if (need.every((g) => g === null)) return null;
@@ -144,6 +157,28 @@ export function participantName(p: Participant, locale: string): string {
 export function participantMembers(p: Participant, locale: string): string | null {
   if (!p.player2) return null;
   return `${fullName(p.player1, locale)} / ${fullName(p.player2, locale)}`;
+}
+
+/** Two players shown as one side of a royal game. */
+export const asPair = (a: Participant, b: Participant): Participant => ({
+  ...a,
+  team_name: null,
+  team_name_en: null,
+  withdrawn: false,
+  player2: b.player1,
+});
+
+/** Both sides of a match for display, with partners joined; undefined while a side isn't known. */
+export function matchSides(
+  m: Pick<Match, "home_id" | "away_id" | "home2_id" | "away2_id">,
+  byId: Map<string, Participant>,
+): [Participant | undefined, Participant | undefined] {
+  const side = (id: string | null, partner: string | null) => {
+    const p = byId.get(id ?? "");
+    const q = byId.get(partner ?? "");
+    return p && q ? asPair(p, q) : p;
+  };
+  return [side(m.home_id, m.home2_id), side(m.away_id, m.away2_id)];
 }
 
 /** Can the given staff role still change this tournament? */

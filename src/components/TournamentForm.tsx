@@ -7,7 +7,7 @@ import { PlayoffSettingsEditor } from "./PlayoffSettingsEditor";
 import { ScoringEditor } from "./ScoringEditor";
 import { PlateSettingsEditor } from "./PlateSettingsEditor";
 import type { TournamentFormState } from "@/app/actions/tournaments";
-import { DISCIPLINES, isPreStart, type Tournament } from "@/lib/tournaments";
+import { DISCIPLINES, isPreStart, ROYAL_DISCIPLINES, type Tournament, type TournamentType } from "@/lib/tournaments";
 import { Link } from "@/i18n/navigation";
 
 type Props = {
@@ -46,7 +46,15 @@ export function TournamentForm({
   const formatLocked = !!t && !isPreStart(t.status);
   const [target, setTarget] = useState<15 | 21>(t?.game_target ?? 21);
   const [balance, setBalance] = useState(t?.balance ?? true);
-  const [type, setType] = useState<"league" | "groups_playoff">(t?.type ?? "league");
+  const [type, setType] = useState<TournamentType>(t?.type ?? "league");
+  const royal = type === "royal";
+  // Royal games are played without extra points by default, everything else with them.
+  const pickType = (next: TournamentType) => {
+    if ((next === "royal") !== royal) setBalance(t?.type === next ? t.balance : next !== "royal");
+    setType(next);
+  };
+  // Pairs can't become single players: with participants in, only the other pair formats stay available.
+  const typeLocked = (v: TournamentType) => !!disciplineLocked && !!t && (t.type === "royal") !== (v === "royal");
   const [groups, setGroups] = useState(t?.groups_count ?? 2);
   const [advance, setAdvance] = useState(t?.advance_per_group ?? 2);
   const [thirdPlace, setThirdPlace] = useState(t?.third_place ?? true);
@@ -207,17 +215,27 @@ export function TournamentForm({
         <div>
           <span className="label">{tt("type")}</span>
           <div className="space-y-1">
-            {radio("type", "league", tt("type_league"), type === "league", false, () => setType("league"))}
-            {radio("type", "groups_playoff", tt("type_groups_playoff"), type === "groups_playoff", false, () =>
-              setType("groups_playoff"),
+            {(["league", "groups_playoff", "royal"] as const).map((v) =>
+              radio("type", v, tt(`type_${v}`), type === v, typeLocked(v), () => pickType(v)),
             )}
           </div>
+          {royal && <p className="mt-2 text-xs text-muted">{tt("royalHint")}</p>}
         </div>
 
         <div>
           <span className="label">{tt("discipline")}</span>
-          <div className="grid gap-1 sm:grid-cols-3">
-            {DISCIPLINES.map((d) => radio("discipline", d, tt(`disc_${d}`), (t?.discipline ?? "M") === d, disciplineLocked))}
+          <div key={String(royal)} className="grid gap-1 sm:grid-cols-3">
+            {royal
+              ? ROYAL_DISCIPLINES.map((d) =>
+                  radio(
+                    "discipline",
+                    d,
+                    tt(`royal_disc_${d as "ANY" | "MM" | "FF"}`),
+                    (t && ROYAL_DISCIPLINES.includes(t.discipline) ? t.discipline : "ANY") === d,
+                    disciplineLocked,
+                  ),
+                )
+              : DISCIPLINES.map((d) => radio("discipline", d, tt(`disc_${d}`), (t?.discipline ?? "M") === d, disciplineLocked))}
           </div>
           {disciplineLocked && !formatLocked && (
             <>
@@ -261,9 +279,21 @@ export function TournamentForm({
           </div>
         )}
 
+        {royal && (
+          <label className="block max-w-xs text-sm">
+            <span className="label">{tt("courtSeeding")}</span>
+            <select name="group_seeding" defaultValue={t?.group_seeding ?? "rating"} className="input">
+              <option value="rating">{tt("seeding_rating")}</option>
+              <option value="random">{tt("seeding_random")}</option>
+              <option value="manual">{tt("seeding_manual")}</option>
+            </select>
+          </label>
+        )}
+
         <div className="space-y-6 rounded-lg border border-border p-4">
           {type === "groups_playoff" && <h3 className="text-sm font-semibold">{tt("groupStage")}</h3>}
           <div className="grid gap-6 sm:grid-cols-3">
+            {!royal && (
             <div>
               <span className="label">{tt("rounds")}</span>
               <div className="space-y-1">
@@ -271,6 +301,8 @@ export function TournamentForm({
                 {radio("rounds", "2", tt("rounds_2"), t?.rounds === 2)}
               </div>
             </div>
+            )}
+            {!royal && (
             <div>
               <span className="label">{tt("matchFormat")}</span>
               <div className="space-y-1">
@@ -278,6 +310,7 @@ export function TournamentForm({
                 {radio("match_format", "two_games", tt("format_two_games"), t?.match_format === "two_games")}
               </div>
             </div>
+            )}
             <div>
               <span className="label">{tt("gameTarget")}</span>
               <div className="flex gap-4">
@@ -312,7 +345,7 @@ export function TournamentForm({
             {balance && <p className="w-full text-xs text-muted">{tt("balanceCapHint")}</p>}
           </div>
 
-          <ScoringEditor scoring={t?.scoring ?? null} tieBreaks={t?.tie_breaks ?? null} />
+          {!royal && <ScoringEditor scoring={t?.scoring ?? null} tieBreaks={t?.tie_breaks ?? null} />}
         </div>
       </fieldset>
 

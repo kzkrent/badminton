@@ -21,6 +21,18 @@ export async function StatusBadge({ status }: { status: Tournament["status"] }) 
 /** One-line summary: event · format · game settings. */
 export async function tournamentSummary(t: Tournament) {
   const tt = await getTranslations("tournaments");
+  const balance = t.balance ? tt("summaryBalance", { cap: t.balance_cap ?? 0 }) : tt("summaryNoBalance");
+  const weight =
+    Number(t.rating_weight) === 0
+      ? tt("summaryUnrated")
+      : Number(t.rating_weight) !== 1
+        ? tt("summaryWeight", { w: Number(t.rating_weight) })
+        : null;
+  if (t.type === "royal") {
+    return [tt("type_royal"), tt(`royal_disc_${t.discipline as "ANY" | "MM" | "FF"}`), tt("summaryRoyalGame", { target: t.game_target }), balance, weight]
+      .filter(Boolean)
+      .join(" · ");
+  }
   return [
     tt(`disc_${t.discipline}`),
     t.type === "groups_playoff" ? tt("type_groups_playoff") : null,
@@ -28,12 +40,8 @@ export async function tournamentSummary(t: Tournament) {
     t.type === "groups_playoff" && t.plate ? tt("summaryPlate") : null,
     tt(`rounds_${t.rounds}`),
     tt("summaryGame", { format: tt(`format_${t.match_format}`), target: t.game_target }),
-    t.balance ? tt("summaryBalance", { cap: t.balance_cap ?? 0 }) : tt("summaryNoBalance"),
-    Number(t.rating_weight) === 0
-      ? tt("summaryUnrated")
-      : Number(t.rating_weight) !== 1
-        ? tt("summaryWeight", { w: Number(t.rating_weight) })
-        : null,
+    balance,
+    weight,
   ]
     .filter(Boolean)
     .join(" · ");

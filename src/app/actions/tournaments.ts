@@ -8,6 +8,7 @@ import { createClient } from "@/lib/supabase/server";
 import { roundRobin } from "@/lib/schedule";
 import { buildPlayoff, eligibleRows, ROUND_KEYS, seedPlate, seedQualifiers, type PlayoffSettings, type Qualifier, type RoundRules } from "@/lib/playoff";
 import { shuffle, snakeGroups, validateGroups, type GroupSetupError } from "@/lib/groups";
+import { courtGames, currentRound, isRoyalSize, nextRound, roundTables, royalRounds, type RoyalMatch } from "@/lib/royal";
 import { groupRows, groupTables, type Stage } from "@/lib/stages";
 import { pairCategory, START_RATING } from "@/lib/rating";
 import { loadRatings } from "@/lib/rating-data";
@@ -16,8 +17,9 @@ import { standingRules, TIE_BREAKS, type TieBreak } from "@/lib/standings";
 import { GALLERY_BUCKET } from "@/lib/supabase/env";
 import {
   DISCIPLINES,
-  isDoubles,
   isPreStart,
+  lineupSlots,
+  ROYAL_DISCIPLINES,
   validateLineup,
   type Discipline,
   type LineupError,
@@ -32,7 +34,7 @@ export type ParticipantFormState = {
   ok?: number;
 };
 export type StatusActionState = {
-  error?: "forbidden" | "generic" | "tooFew" | "hasResults" | "groupsSetup" | "groupsNotFinished" | "playoffHasResults" | "needLot";
+  error?: "forbidden" | "generic" | "tooFew" | "hasResults" | "groupsSetup" | "groupsNotFinished" | "playoffHasResults" | "needLot" | "royalCount" | "courtSetup" | "roundNotFinished" | "needSingles";
   groupError?: GroupSetupError;
 };
 
@@ -49,8 +51,8 @@ function revalidate(id?: string) {
 
 async function loadTournament(id: string) {
   const supabase = await createClient();
-  const { data } = await supabase.from("tournaments").select("id, status, discipline").eq("id", id).maybeSingle();
-  return { supabase, tournament: data as Pick<Tournament, "id" | "status" | "discipline"> | null };
+  const { data } = await supabase.from("tournaments").select("id, status, discipline, type").eq("id", id).maybeSingle();
+  return { supabase, tournament: data as Pick<Tournament, "id" | "status" | "discipline" | "type"> | null };
 }
 
 // ───────────── Settings ─────────────
@@ -99,6 +101,7 @@ export async function saveTournament(
 
   const format = String(fd.get("match_format"));
   const isGroups = fd.get("type") === "groups_playoff";
+  const isRoyal = fd.get("type") === "royal";
   const clamp = (v: unknown, lo: number, hi: number, dflt: number) => {
     const n = Number(v);
     return Number.isInteger(n) && n >= lo && n <= hi ? n : dflt;
@@ -115,8 +118,14 @@ export async function saveTournament(
 
   const seeding = String(fd.get("group_seeding"));
   const settings: Record<string, unknown> = {
-    type: isGroups ? "groups_playoff" : "league",
-    discipline: DISCIPLINES.includes(discipline) ? discipline : "M",
+    type: isGroups ? "groups_playoff" : isRoyal ? "royal" : "league",
+    discipline: isRoyal
+      ? ROYAL_DISCIPLINES.includes(discipline)
+        ? discipline
+        : "ANY"
+      : DISCIPLINES.includes(discipline)
+        ? discipline
+        : "M",
     rounds: fd.get("rounds") === "2" ? 2 : 1,
     match_format: format === "two_games" ? "two_games" : "best_of_three",
     game_target,
@@ -125,7 +134,7 @@ export async function saveTournament(
     groups_count: isGroups ? clamp(fd.get("groups_count"), 2, 8, 2) : null,
     advance_per_group: isGroups ? clamp(fd.get("advance_per_group"), 1, 8, 2) : null,
     ...(table ?? {}),
-    group_seeding: isGroups ? (["rating", "random", "manual"].includes(seeding) ? seeding : "rating") : null,
+    group_seeding: isGroups || isRoyal ? (["rating", "random", "manual"].includes(seeding) ? seeding : "rating") : null,
   };
 
   // Per-round playoff rules (SPEC 5.6), sent only by the groups_playoff form.
@@ -194,7 +203,11 @@ export async function saveTournament(
       .from("participants")
       .select("id", { count: "exact", head: true })
       .eq("tournament_id", id);
-    if (count) patch.discipline = tournament.discipline;
+    if (count) {
+      patch.discipline = tournament.discipline;
+      // Royal participants are single players, others may be pairs: no switching with people in.
+      if ((tournament.type === "royal") !== isRoyal) return { error: "generic" };
+    }
   }
   // Playoff rules stay editable until the bracket is built.
   if (playoff && tournament.status !== "finished") {
@@ -239,7 +252,7 @@ export async function addParticipant(
   const { data: players } = await supabase.from("players").select("id, gender").in("id", ids);
   const lineup = ids.map((pid) => players?.find((p) => p.id === pid)).filter((p) => !!p);
   if (lineup.length !== ids.length) return { error: "generic" };
-  const lineupError = validateLineup(tournament.discipline, lineup);
+  const lineupError = validateLineup(tournament.discipline, lineup, tournament.type);
   if (lineupError) return { error: lineupError };
 
   const { data: taken } = await supabase
@@ -249,12 +262,13 @@ export async function addParticipant(
     .or(ids.flatMap((pid) => [`player1_id.eq.${pid}`, `player2_id.eq.${pid}`]).join(","));
   if (taken?.length) return { error: "alreadyIn" };
 
+  const doubles = lineupSlots(tournament.discipline, tournament.type).length === 2;
   const { error } = await supabase.from("participants").insert({
     tournament_id: tournamentId,
     player1_id: ids[0],
     player2_id: ids[1] ?? null,
-    team_name: isDoubles(tournament.discipline) ? text(fd, "team_name") : null,
-    team_name_en: isDoubles(tournament.discipline) ? text(fd, "team_name_en") : null,
+    team_name: doubles ? text(fd, "team_name") : null,
+    team_name_en: doubles ? text(fd, "team_name_en") : null,
   });
   if (error) return { error: "generic" };
   revalidate(tournamentId);
@@ -349,8 +363,11 @@ export async function startTournament(id: string): Promise<StatusActionState> {
     position: number;
     home_id: string;
     away_id: string;
-    stage: "group";
+    stage: Stage;
     group_no: number | null;
+    slot?: number;
+    home2_id?: string;
+    away2_id?: string;
   };
   const rows: Row[] = [];
 
@@ -384,6 +401,21 @@ export async function startTournament(id: string): Promise<StatusActionState> {
         rows.push({ tournament_id: id, tour: f.tour, position: f.position, home_id: f.home, away_id: f.away, stage: "group", group_no: g });
       }
     }
+  } else if (t.type === "royal") {
+    if (!isRoyalSize(participants.length)) return { error: "royalCount" };
+    const courts = participants.length / 4;
+    let assignment: Map<string, number | null>;
+    if (t.group_seeding === "manual") {
+      assignment = new Map(participants.map((p) => [p.id, p.group_no]));
+    } else if (t.group_seeding === "random") {
+      assignment = snakeGroups(shuffle(participants.map((p) => p.id)), courts);
+    } else {
+      const strength = await participantStrength(participants, t.discipline as Discipline);
+      assignment = snakeGroups(participants.map((p) => p.id).sort((a, b) => strength.get(b)! - strength.get(a)!), courts);
+    }
+    const members = Array.from({ length: courts }, (_, i) => [...assignment].filter(([, n]) => n === i + 1).map(([pid]) => pid));
+    if (members.some((ids) => ids.length !== 4)) return { error: "courtSetup" };
+    rows.push(...royalRows(id, 1, members.map((ids) => shuffle(ids))));
   } else {
     // Random draw so the order of adding participants doesn't decide the schedule.
     const ids = shuffle(participants.map((p) => p.id));
@@ -401,6 +433,46 @@ export async function startTournament(id: string): Promise<StatusActionState> {
     await supabase.from("matches").delete().eq("tournament_id", id);
     return { error: "generic" };
   }
+  revalidate(id);
+  return {};
+}
+
+/** Games of one royal round; courts are lists of four participants. */
+const royalRows = (tournament_id: string, round: number, courts: string[][]) =>
+  courts.flatMap((ids, i) =>
+    courtGames(ids).map((g) => ({
+      ...g,
+      tournament_id,
+      stage: "royal" as const,
+      tour: round,
+      group_no: i + 1,
+      position: i * 3 + g.slot,
+    })),
+  );
+
+/** Royal format: draws the next round from the finished courts (SPEC 5.7). */
+export async function buildRoyalRound(id: string): Promise<StatusActionState> {
+  if (!(await getStaff())) return { error: "forbidden" };
+  const supabase = await createClient();
+  const [{ data: t }, { data: ms }, { count }] = await Promise.all([
+    supabase.from("tournaments").select("status, type, game_target").eq("id", id).maybeSingle(),
+    supabase
+      .from("matches")
+      .select("stage, tour, group_no, slot, home_id, home2_id, away_id, away2_id, games, walkover_winner_id")
+      .eq("tournament_id", id),
+    supabase.from("participants").select("id", { count: "exact", head: true }).eq("tournament_id", id),
+  ]);
+  if (!t || t.status !== "active" || t.type !== "royal") return { error: "forbidden" };
+  const matches = (ms ?? []) as RoyalMatch[];
+  const rounds = royalRounds(count ?? 0);
+  const round = currentRound(matches);
+  if (round < 1 || round >= rounds) return { error: "forbidden" };
+  const tables = roundTables(matches, round, rounds, t.game_target as number);
+  if (tables.some((c) => !c.played)) return { error: "roundNotFinished" };
+  if (tables.some((c) => c.openTies.length)) return { error: "needSingles" };
+  const { error } = await supabase.from("matches").insert(royalRows(id, round + 1, nextRound(tables, round)));
+  // 23505: a second press at the same moment — the round is already there.
+  if (error && error.code !== "23505") return { error: "generic" };
   revalidate(id);
   return {};
 }

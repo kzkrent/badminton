@@ -311,7 +311,32 @@
     "withdrawn": "withdrawn",
     "withdrawConfirm": "Withdraw {name} from the tournament? All unplayed matches will be lost by walkover.",
     "reinstateConfirm": "Return {name} to the tournament? Walkovers from the withdrawal will be cancelled.",
-    "err_reinstate": "The next bracket match already has a result — clear it first."
+    "err_reinstate": "The next bracket match already has a result — clear it first.",
+    "type_royal": "Royal format (rotating partners)",
+    "royalHint": "An individual event for 4, 8, 16 or 32 players, four to a court. Everyone partners everyone on the court once; places go by points scored. The top two move up, the bottom two move down.",
+    "royal_disc_ANY": "Everyone together",
+    "royal_disc_MM": "Men only",
+    "royal_disc_FF": "Women only",
+    "courtSeeding": "First round: who plays on which court",
+    "summaryRoyalGame": "one game to {target}",
+    "courtName": "Court {n}",
+    "noCourt": "Court?",
+    "royalRound": "Round {n}",
+    "royalSingle": "Singles for the place, to {target}: points scored and difference are equal",
+    "royalSingleShort": "singles for the place",
+    "buildRound": "Draw round {n}",
+    "buildRoundHint": "Once all games and singles are played. The top two of each court go up, the others go down.",
+    "err_royalCount": "The royal format needs exactly 4, 8, 16 or 32 players.",
+    "err_courtSetup": "Each court needs exactly 4 players. Assign everyone to a court.",
+    "err_roundNotFinished": "Finish all games of the round first.",
+    "err_needSingles": "There is a tie on one of the courts: play the singles for the place first.",
+    "tabFinal": "Final table",
+    "royalRules": "In three games everyone partners everyone once. Places on a court: points scored → difference → singles to 7 (to 11 in the final). The winner is first on court 1 in the last round. A walkover counts as a full game, {target}:0.",
+    "royalFinalNotYet": "The final table is filled from the last round (round {n}): court 1 plays for places 1–4, court 2 for 5–8 and so on.",
+    "royalFinalCourt": "final",
+    "royalPlaces": "places {from}–{to}",
+    "goesUp": "to the upper half",
+    "goesDown": "to the lower half"
   },
   "results": {
     "title": "Enter results",
@@ -327,7 +352,8 @@
     "err_notReady": "The opponent isn't known yet",
     "waiting": "waiting for opponent",
     "hidePlayed": "Hide played matches",
-    "hiddenCount": "hidden: {count}"
+    "hiddenCount": "hidden: {count}",
+    "err_nextRound": "The next round is already being played — clear its results first"
   },
   "standings": {
     "title": "Standings",
@@ -466,6 +492,7 @@
     "qr": "Enter result",
     "team1": "Team 1",
     "team2": "Team 2",
-    "total": "Result"
+    "total": "Result",
+    "rounds": "Rounds"
   }
 }
