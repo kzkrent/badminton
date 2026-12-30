@@ -8,6 +8,7 @@ import { ScoringEditor } from "./ScoringEditor";
 import { PlateSettingsEditor } from "./PlateSettingsEditor";
 import type { TournamentFormState } from "@/app/actions/tournaments";
 import { DISCIPLINES, isPreStart, ROYAL_DISCIPLINES, type Tournament, type TournamentType } from "@/lib/tournaments";
+import { defaultWeight } from "@/lib/rating";
 import { Link } from "@/i18n/navigation";
 
 type Props = {
@@ -48,9 +49,12 @@ export function TournamentForm({
   const [balance, setBalance] = useState(t?.balance ?? true);
   const [type, setType] = useState<TournamentType>(t?.type ?? "league");
   const royal = type === "royal";
+  const [weight, setWeight] = useState(String(t?.rating_weight ?? 1));
   // Royal games are played without extra points by default, everything else with them.
   const pickType = (next: TournamentType) => {
     if ((next === "royal") !== royal) setBalance(t?.type === next ? t.balance : next !== "royal");
+    // The default weight follows the type; a weight chosen by hand stays.
+    if (Number(weight) === defaultWeight(type)) setWeight(String(defaultWeight(next)));
     setType(next);
   };
   // Pairs can't become single players: with participants in, only the other pair formats stay available.
@@ -130,7 +134,8 @@ export function TournamentForm({
               min={0}
               max={3}
               step={0.25}
-              defaultValue={t?.rating_weight ?? 1}
+              value={weight}
+              onChange={(e) => setWeight(e.target.value)}
               className="input"
             />
             <p className="mt-1 text-xs text-muted">{tt("weightHint")}</p>

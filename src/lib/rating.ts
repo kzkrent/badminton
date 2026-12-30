@@ -1,5 +1,5 @@
 import type { Game } from "./scoring";
-import type { Discipline } from "./tournaments";
+import type { Discipline, TournamentType } from "./tournaments";
 
 export type RatingCategory = "singles" | "doubles" | "mixed";
 export const RATING_CATEGORIES: RatingCategory[] = ["singles", "doubles", "mixed"];
@@ -8,6 +8,8 @@ export const START_RATING = 1500;
 export const PROVISIONAL_MATCHES = 10;
 export const K_PROVISIONAL = 40;
 export const K_REGULAR = 20;
+/** Default tournament weight; also set in the database for admins (migration 0022). */
+export const defaultWeight = (type: TournamentType) => (type === "royal" ? 0.25 : 1);
 /** Minimum matches in a category to appear on the ratings page. */
 export const MIN_RANKED_MATCHES = 5;
 
