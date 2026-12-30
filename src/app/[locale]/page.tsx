@@ -10,6 +10,7 @@ import {
   MATCH_COLUMNS,
   matchSides,
   PARTICIPANT_COLUMNS,
+  participantMembers,
   participantName,
   TOURNAMENT_COLUMNS,
   tournamentName,
@@ -194,9 +195,15 @@ export default async function HomePage({ params }: PageProps<"/[locale]">) {
                           : tt(m.stage === "plate" ? "tabPlate" : "tabPlayoff")}
                     </div>
                     <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-sm">
-                      <span className="truncate font-medium">{participantName(home, locale)}</span>
-                      <MatchScore match={m} />
-                      <span className="truncate text-right font-medium">{participantName(away, locale)}</span>
+                      {[home, away].map((p, i) => (
+                        <span key={i} className={`min-w-0 ${i ? "order-3 text-right" : "order-1"}`}>
+                          <span className="block truncate font-medium">{participantName(p, locale)}</span>
+                          {p.player2 && <span className="block text-xs text-muted">{participantMembers(p, locale)}</span>}
+                        </span>
+                      ))}
+                      <span className="order-2">
+                        <MatchScore match={m} />
+                      </span>
                     </div>
                   </Link>
                 </li>
