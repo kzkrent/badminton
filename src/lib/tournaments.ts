@@ -51,6 +51,8 @@ export type Tournament = {
   third_place: boolean;
   /** complete the bracket with the best of the next places instead of byes */
   fill_bracket: boolean;
+  /** pairs set by group places (A1–B4) and known in advance; false = seeded by results */
+  fixed_bracket: boolean;
   playoff_settings: PlayoffSettings | null;
   /** bracket B for those who didn't reach the playoff */
   plate: boolean;
@@ -62,7 +64,7 @@ export type Tournament = {
 };
 
 export const TOURNAMENT_COLUMNS =
-  "id, name_ru, name_en, type, rounds, discipline, match_format, game_target, balance, balance_cap, starts_on, ends_on, status, rating_weight, cover_path, venue_ru, venue_en, start_time, announcement_ru, announcement_en, registration_contact, organizer_id, groups_count, advance_per_group, group_seeding, third_place, fill_bracket, playoff_settings, plate, plate_settings, scoring, tie_breaks";
+  "id, name_ru, name_en, type, rounds, discipline, match_format, game_target, balance, balance_cap, starts_on, ends_on, status, rating_weight, cover_path, venue_ru, venue_en, start_time, announcement_ru, announcement_en, registration_contact, organizer_id, groups_count, advance_per_group, group_seeding, third_place, fill_bracket, fixed_bracket, playoff_settings, plate, plate_settings, scoring, tie_breaks";
 
 export type Participant = {
   id: string;

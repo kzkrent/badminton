@@ -59,6 +59,7 @@ export function TournamentForm({
   const [advance, setAdvance] = useState(t?.advance_per_group ?? 2);
   const [thirdPlace, setThirdPlace] = useState(t?.third_place ?? true);
   const [fill, setFill] = useState(t?.fill_bracket ?? false);
+  const [fixed, setFixed] = useState(t?.type === "groups_playoff" ? t.fixed_bracket : true);
   const playoffLocked = !!playoffBuilt || (!!t && t.status === "finished");
 
   const error =
@@ -355,7 +356,10 @@ export function TournamentForm({
           {playoffLocked && <p className="text-sm text-muted">{tt("playoffLocked")}</p>}
           <PlayoffSettingsEditor
             settings={t?.playoff_settings ?? null}
-            qualifiers={groups * advance}
+            groups={groups}
+            advance={advance}
+            fixed={fixed}
+            onFixed={setFixed}
             fill={fill}
             onFill={setFill}
             thirdPlace={thirdPlace}

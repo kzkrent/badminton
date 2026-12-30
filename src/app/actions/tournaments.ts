@@ -6,7 +6,8 @@ import { redirect } from "@/i18n/navigation";
 import { getStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { roundRobin } from "@/lib/schedule";
-import { buildPlayoff, eligibleRows, ROUND_KEYS, seedPlate, seedQualifiers, type PlayoffSettings, type Qualifier, type RoundRules } from "@/lib/playoff";
+import { fixedPairs } from "@/lib/fixed-bracket";
+import { buildFromPairs, eligibleRows, firstRound, ROUND_KEYS, seedPlate, seedQualifiers, type PlayoffSettings, type Qualifier, type RoundRules } from "@/lib/playoff";
 import { shuffle, snakeGroups, validateGroups, type GroupSetupError } from "@/lib/groups";
 import { courtGames, currentRound, isRoyalSize, nextRound, roundTables, royalRounds, type RoyalMatch } from "@/lib/royal";
 import { groupRows, groupTables, type Stage } from "@/lib/stages";
@@ -158,6 +159,7 @@ export async function saveTournament(
       playoff_settings: rules,
       third_place: fd.get("third_place") === "on",
       fill_bracket: fd.get("fill_bracket") === "fill",
+      fixed_bracket: fd.get("bracket_seeding") === "fixed",
     };
   }
 
@@ -499,7 +501,7 @@ export async function buildPlayoffStage(id: string): Promise<StatusActionState> 
   const supabase = await createClient();
   const { data: t } = await supabase
     .from("tournaments")
-    .select("status, type, advance_per_group, third_place, fill_bracket, plate, scoring, tie_breaks")
+    .select("status, type, advance_per_group, third_place, fill_bracket, fixed_bracket, plate, scoring, tie_breaks")
     .eq("id", id)
     .maybeSingle();
   if (!t || t.status !== "active" || t.type !== "groups_playoff") return { error: "forbidden" };
@@ -525,10 +527,16 @@ export async function buildPlayoffStage(id: string): Promise<StatusActionState> 
 
   // Full ties among candidates for the extra places are drawn at random once, here.
   const draw = new Map(rows.map((r) => [r.id, Math.random()]));
-  const seeded = seedQualifiers(rows, t.advance_per_group as number, t.fill_bracket as boolean, draw, rules.tieBreaks);
+  const advance = t.advance_per_group as number;
+  const fill = t.fill_bracket as boolean;
+  type Pairs = ReturnType<typeof firstRound>;
+  const pairs: Pairs =
+    (t.fixed_bracket ? fixedPairs(rows, tables.map((g) => g.group), advance, fill, draw, rules.tieBreaks) : null) ??
+    firstRound(seedQualifiers(rows, advance, fill, draw, rules.tieBreaks));
+  const seeded = pairs.flat().filter((q): q is Qualifier => !!q);
   if (seeded.length < 2) return { error: "tooFew" };
-  const bracket = (stage: Stage, seeds: Qualifier[]) =>
-    buildPlayoff(seeds, t.third_place as boolean).map((m) => ({
+  const bracket = (stage: Stage, from: Pairs) =>
+    buildFromPairs(from, t.third_place as boolean).map((m) => ({
       tournament_id: id,
       stage,
       tour: m.round,
@@ -542,7 +550,7 @@ export async function buildPlayoffStage(id: string): Promise<StatusActionState> 
   await supabase.from("matches").delete().eq("tournament_id", id).neq("stage", "group");
   const { error } = await supabase
     .from("matches")
-    .insert([...bracket("playoff", seeded), ...(plateSeeds.length >= 2 ? bracket("plate", plateSeeds) : [])]);
+    .insert([...bracket("playoff", pairs), ...(plateSeeds.length >= 2 ? bracket("plate", firstRound(plateSeeds)) : [])]);
   if (error) return { error: "generic" };
   revalidate(id);
   return {};

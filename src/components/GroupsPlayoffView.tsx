@@ -4,9 +4,9 @@ import {
   byPlaceLabel,
   eligibleRows,
   rankWildcards,
-  seedQualifiers,
   wildcardCount,
 } from "@/lib/playoff";
+import { qualifiedIds } from "@/lib/fixed-bracket";
 import { bracketMembers, finalPlaces, groupRows as rowsOf, groupTables, inStage } from "@/lib/stages";
 import type { Match, Participant, Tournament } from "@/lib/tournaments";
 import { standingRules } from "@/lib/standings";
@@ -14,6 +14,7 @@ import { RulesNote } from "./RulesNote";
 import { StandingsTable } from "./StandingsTable";
 import { ScheduleView } from "./ScheduleView";
 import { Bracket } from "./Bracket";
+import { BracketPreview, type PreviewGroup } from "./BracketPreview";
 import { StageTabs } from "./StageTabs";
 import { ParticipantLabel } from "./ParticipantLabel";
 
@@ -34,7 +35,14 @@ export async function GroupsPlayoffView({ tournament, participants, matches, loc
   // Who reaches the playoff: once built — whoever is in it; before — the projection from the current tables.
   const qualified = playoff.length
     ? bracketMembers(playoff)
-    : new Set(seedQualifiers(groupRows, advance, tournament.fill_bracket, undefined, rules.tieBreaks).map((q) => q.id));
+    : qualifiedIds(
+        groupRows,
+        tables.map((g) => g.group),
+        advance,
+        tournament.fill_bracket,
+        tournament.fixed_bracket,
+        rules.tieBreaks,
+      );
   const direct = new Set(groupRows.filter((r) => r.place <= advance && qualified.has(r.id)).map((r) => r.id));
   const wildcards = new Set(groupRows.filter((r) => r.place > advance && qualified.has(r.id)).map((r) => r.id));
   const candidates = tournament.fill_bracket ? rankWildcards(groupRows, advance, undefined, rules.tieBreaks) : [];
@@ -137,6 +145,21 @@ export async function GroupsPlayoffView({ tournament, participants, matches, loc
   // Final places once the playoff has started.
   const places = [...finalPlaces(participants, matches, rules)].sort(([, a], [, b]) => byPlaceLabel(a, b));
 
+  // Who holds each place now, for the bracket shown before the groups are over.
+  const previewGroups: PreviewGroup[] = tables.map((g) => {
+    const over = g.matches.length > 0 && g.matches.every((m) => m.games?.length || m.walkover_winner_id);
+    const started = g.matches.some((m) => m.games?.length || m.walkover_winner_id);
+    const tied = new Set(g.standings.unresolvedTies.flat());
+    return {
+      group: g.group,
+      rows: started
+        ? groupRows
+            .filter((r) => r.group === g.group)
+            .map((r) => ({ place: r.place, participant: byIdAll.get(r.id)!, final: over && !tied.has(r.id) }))
+        : [],
+    };
+  });
+
   const playoffContent = playoff.length ? (
     <div className="space-y-8">
       <Bracket matches={playoff} participants={participants} locale={locale} />
@@ -158,6 +181,15 @@ export async function GroupsPlayoffView({ tournament, participants, matches, loc
         </section>
       )}
     </div>
+  ) : tournament.fixed_bracket ? (
+    <BracketPreview
+      groups={previewGroups}
+      advance={advance}
+      extras={groupRows.filter((r) => r.place > advance).length}
+      fill={tournament.fill_bracket}
+      thirdPlace={tournament.third_place}
+      locale={locale}
+    />
   ) : (
     <div className="card p-6 text-sm text-muted">{t("playoffNotYet", { count: advance })}</div>
   );

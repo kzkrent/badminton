@@ -91,8 +91,10 @@ export type PlayoffMatchSeed = { round: number; slot: number; home: string | nul
  * All playoff matches. Round 1 holds real pairs only; a participant with a bye starts in round 2.
  * Later rounds start empty and are filled as results come in. The 3rd-place match is round R, slot 1.
  */
-export function buildPlayoff(seeded: Qualifier[], thirdPlace: boolean): PlayoffMatchSeed[] {
-  const pairs = firstRound(seeded);
+export const buildPlayoff = (seeded: Qualifier[], thirdPlace: boolean) => buildFromPairs(firstRound(seeded), thirdPlace);
+
+/** Same, from ready first-round pairs (null = bye). */
+export function buildFromPairs(pairs: [Qualifier | null, Qualifier | null][], thirdPlace: boolean): PlayoffMatchSeed[] {
   const rounds = Math.log2(pairs.length * 2);
   const matches: PlayoffMatchSeed[] = [];
   for (let r = 2; r <= rounds; r++) {
@@ -109,7 +111,7 @@ export function buildPlayoff(seeded: Qualifier[], thirdPlace: boolean): PlayoffM
     if (slot % 2 === 0) next.home = through.id;
     else next.away = through.id;
   });
-  if (thirdPlace && seeded.length >= MIN_FOR_THIRD) matches.push({ round: rounds, slot: 1, home: null, away: null });
+  if (thirdPlace && pairs.flat().filter(Boolean).length >= MIN_FOR_THIRD) matches.push({ round: rounds, slot: 1, home: null, away: null });
   return matches.sort((a, b) => a.round - b.round || a.slot - b.slot);
 }
 

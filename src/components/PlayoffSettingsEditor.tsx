@@ -1,12 +1,15 @@
 "use client";
 
 import { useTranslations } from "next-intl";
+import { bracketPlan, seedPairs, slotLabel, type BracketSlot } from "@/lib/fixed-bracket";
 import { DEFAULT_ROUND_RULES, nextPowerOfTwo, usedRoundKeys, type PlayoffSettings, type RoundKey } from "@/lib/playoff";
 
 type Props = {
   settings: PlayoffSettings | null;
-  /** direct qualifiers: groups × advance */
-  qualifiers: number;
+  groups: number;
+  advance: number;
+  fixed: boolean;
+  onFixed: (v: boolean) => void;
   fill: boolean;
   onFill: (v: boolean) => void;
   thirdPlace: boolean;
@@ -15,9 +18,13 @@ type Props = {
 };
 
 /** Per-round rules for the playoff: one row for each round this bracket size uses. */
-export function PlayoffSettingsEditor({ settings, qualifiers, fill, onFill, thirdPlace, onThirdPlace, disabled }: Props) {
+export function PlayoffSettingsEditor({ settings, groups, advance, fixed, onFixed, fill, onFill, thirdPlace, onThirdPlace, disabled }: Props) {
   const tt = useTranslations("tournaments");
+  const qualifiers = groups * advance;
   const bracket = nextPowerOfTwo(qualifiers);
+  const name = (s: BracketSlot) => (!s ? tt("byeShort") : "extra" in s ? tt("extraShort", { n: s.extra }) : slotLabel(s));
+  const plan = bracketPlan(Array.from({ length: groups }, (_, i) => i + 1), advance, fill);
+  const pairs = seedPairs(plan).map((p) => p.map(name).join(" – "));
   const extra = bracket - qualifiers;
   const keys: RoundKey[] = usedRoundKeys(Math.max(2, qualifiers), thirdPlace);
 
@@ -42,6 +49,23 @@ export function PlayoffSettingsEditor({ settings, qualifiers, fill, onFill, thir
             {fill && extra > 0 && (
               <span className="block text-xs text-muted">{tt("fillYesHint", { direct: qualifiers, extra, bracket })}</span>
             )}
+          </span>
+        </label>
+      </div>
+      <div className="space-y-1 text-sm">
+        <span className="label">{tt("bracketSeeding")}</span>
+        <label className="flex items-start gap-2">
+          <input type="radio" name="bracket_seeding" value="fixed" checked={fixed} onChange={() => onFixed(true)} className="mt-1" />
+          <span>
+            {tt("bracketFixed")}
+            {fixed && <span className="block text-xs text-muted">{tt("bracketFixedHint", { pairs: pairs.join(", ") })}</span>}
+          </span>
+        </label>
+        <label className="flex items-start gap-2">
+          <input type="radio" name="bracket_seeding" value="results" checked={!fixed} onChange={() => onFixed(false)} className="mt-1" />
+          <span>
+            {tt("bracketResults")}
+            {!fixed && <span className="block text-xs text-muted">{tt("bracketResultsHint")}</span>}
           </span>
         </label>
       </div>

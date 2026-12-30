@@ -336,7 +336,18 @@
     "royalFinalCourt": "final",
     "royalPlaces": "places {from}–{to}",
     "goesUp": "to the upper half",
-    "goesDown": "to the lower half"
+    "goesDown": "to the lower half",
+    "bracketSeeding": "Who plays whom",
+    "bracketFixed": "By group places — the bracket is visible from the start",
+    "bracketFixedHint": "First round: {pairs}.",
+    "bracketResults": "By results — pairs are known after the groups",
+    "bracketResultsHint": "The best by points and difference get weaker opponents and the byes.",
+    "byeShort": "bye",
+    "extraShort": "extra {n}",
+    "previewHint": "The pairs are already set: “A1” is first place in group A. Next to each place is whoever holds it now; the names become final once the groups are over.",
+    "previewExtra": "“Extra” are the best of the next group places. Who of them plays whom is settled after the groups, away from their own group where possible.",
+    "previewWinner": "winner of pair {n}",
+    "previewLoser": "loser of semifinal {n}"
   },
   "results": {
     "title": "Enter results",
