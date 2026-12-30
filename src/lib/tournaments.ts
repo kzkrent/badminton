@@ -1,6 +1,8 @@
 import { fullName, lastName, type Gender, type Player } from "./players";
 import type { PlayoffSettings, RoundRules } from "./playoff";
+import type { PointRules } from "./scoring";
 import type { Stage } from "./stages";
+import type { TieBreak } from "./standings";
 
 /** ANY — pairs of any composition (M+M, F+F or M+F) in one tournament. */
 export type Discipline = "M" | "F" | "MF" | "MM" | "FF" | "ANY";
@@ -49,10 +51,14 @@ export type Tournament = {
   /** bracket B for those who didn't reach the playoff */
   plate: boolean;
   plate_settings: RoundRules | null;
+  /** table points; null = 3-2-1 */
+  scoring: PointRules | null;
+  /** tie-break criteria in order; null = the default order */
+  tie_breaks: TieBreak[] | null;
 };
 
 export const TOURNAMENT_COLUMNS =
-  "id, name_ru, name_en, type, rounds, discipline, match_format, game_target, balance, balance_cap, starts_on, ends_on, status, rating_weight, cover_path, venue_ru, venue_en, start_time, announcement_ru, announcement_en, registration_contact, organizer_id, groups_count, advance_per_group, group_seeding, third_place, fill_bracket, playoff_settings, plate, plate_settings";
+  "id, name_ru, name_en, type, rounds, discipline, match_format, game_target, balance, balance_cap, starts_on, ends_on, status, rating_weight, cover_path, venue_ru, venue_en, start_time, announcement_ru, announcement_en, registration_contact, organizer_id, groups_count, advance_per_group, group_seeding, third_place, fill_bracket, playoff_settings, plate, plate_settings, scoring, tie_breaks";
 
 export type Participant = {
   id: string;
@@ -61,11 +67,14 @@ export type Participant = {
   team_name_en: string | null;
   /** groups_playoff: 1-based group */
   group_no: number | null;
+  withdrawn: boolean;
+  /** draw of lots among fully tied, 1 = highest */
+  lot: number | null;
   player1: Player;
   player2: Player | null;
 };
 
-export const PARTICIPANT_COLUMNS = `id, tournament_id, team_name, team_name_en, group_no,
+export const PARTICIPANT_COLUMNS = `id, tournament_id, team_name, team_name_en, group_no, withdrawn, lot,
   player1:players!participants_player1_id_fkey(*),
   player2:players!participants_player2_id_fkey(*)`;
 
@@ -82,9 +91,11 @@ export type Match = {
   slot: number | null;
   games: [number, number][] | null;
   walkover_winner_id: string | null;
+  /** the walkover came from a withdrawal */
+  withdrawal: boolean;
 };
 
-export const MATCH_COLUMNS = "id, tour, position, home_id, away_id, games, walkover_winner_id, stage, group_no, slot";
+export const MATCH_COLUMNS = "id, tour, position, home_id, away_id, games, walkover_winner_id, stage, group_no, slot, withdrawal";
 
 export const isDoubles = (d: Discipline) => d !== "M" && d !== "F";
 

@@ -124,12 +124,12 @@ describe("places", () => {
   });
 
   const rows: GroupRow[] = [
-    { id: "A1", group: 1, place: 1, played: 2, points: 6, diff: 20, against: 30 },
-    { id: "A2", group: 1, place: 2, played: 2, points: 3, diff: 0, against: 40 },
-    { id: "A3", group: 1, place: 3, played: 2, points: 0, diff: -20, against: 50 },
-    { id: "B1", group: 2, place: 1, played: 2, points: 6, diff: 30, against: 25 },
-    { id: "B2", group: 2, place: 2, played: 2, points: 4, diff: 5, against: 35 },
-    { id: "B3", group: 2, place: 3, played: 2, points: 1, diff: -35, against: 60 },
+    { id: "A1", group: 1, place: 1, played: 2, points: 6, diff: 20, scored: 0, against: 30 },
+    { id: "A2", group: 1, place: 2, played: 2, points: 3, diff: 0, scored: 0, against: 40 },
+    { id: "A3", group: 1, place: 3, played: 2, points: 0, diff: -20, scored: 0, against: 50 },
+    { id: "B1", group: 2, place: 1, played: 2, points: 6, diff: 30, scored: 0, against: 25 },
+    { id: "B2", group: 2, place: 2, played: 2, points: 4, diff: 5, scored: 0, against: 35 },
+    { id: "B3", group: 2, place: 3, played: 2, points: 1, diff: -35, scored: 0, against: 60 },
   ];
 
   it("seeds winners first, then by performance", () => {
@@ -142,7 +142,7 @@ describe("places", () => {
 
   // 14 pairs: groups of 5, 5, 4; top 2 advance (6) → 2 best thirds complete a bracket of 8.
   const g = (id: string, group: number, place: number, played: number, points: number, diff: number, against: number): GroupRow => ({
-    id, group, place, played, points, diff, against,
+    id, group, place, played, points, diff, against, scored: 0,
   });
   const unequal: GroupRow[] = [
     g("A1", 1, 1, 4, 12, 40, 50), g("A2", 1, 2, 4, 8, 20, 60), g("A3", 1, 3, 4, 6, 0, 70), g("A4", 1, 4, 4, 3, -20, 80), g("A5", 1, 5, 4, 0, -40, 90),

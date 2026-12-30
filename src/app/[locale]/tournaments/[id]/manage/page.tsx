@@ -8,7 +8,7 @@ import { PLAYER_COLUMNS, type Player } from "@/lib/players";
 import { canEdit, isPreStart, participantName, type Match, type MatchFormat } from "@/lib/tournaments";
 import { groupLetter } from "@/lib/groups";
 import { DEFAULT_PLATE_RULES, roundKey, rulesFor } from "@/lib/playoff";
-import { bracketMembers, inStage } from "@/lib/stages";
+import { bracketMembers, groupTables, inStage } from "@/lib/stages";
 import { ORGANIZER_COLUMNS, type Organizer } from "@/lib/organizers";
 import {
   addParticipant,
@@ -21,6 +21,7 @@ import {
   startTournament,
   updateTeamNames,
   setCover,
+  setLots,
   setParticipantGroup,
   buildPlayoffStage,
   announceTournament,
@@ -34,8 +35,11 @@ import { ParticipantLabel } from "@/components/ParticipantLabel";
 import { TeamNameEditor } from "@/components/TeamNameEditor";
 import { StatusActions } from "@/components/StatusActions";
 import { MatchResultEditor } from "@/components/MatchResultEditor";
+import { LotEditor } from "@/components/LotEditor";
+import { WithdrawButton } from "@/components/WithdrawButton";
+import { computeStandings, standingRules } from "@/lib/standings";
 import { HidePlayedToggle } from "@/components/HidePlayedToggle";
-import { clearResult, saveResult } from "@/app/actions/results";
+import { clearResult, reinstateParticipant, saveResult, withdrawParticipant } from "@/app/actions/results";
 
 export default async function ManageTournamentPage({ params }: PageProps<"/[locale]/tournaments/[id]/manage">) {
   const { locale, id } = await params;
@@ -102,6 +106,21 @@ export default async function ManageTournamentPage({ params }: PageProps<"/[loca
 
   const isDecided = (m: Match) => !!m.games?.length || !!m.walkover_winner_id;
 
+  const bracketsStarted = matches.some((m) => m.stage !== "group" && !m.withdrawal && isDecided(m));
+  // Full ties that need a draw of lots, once the group (or the league) is played out.
+  const rules = standingRules(tournament, participants);
+  const tables = isGroups
+    ? groupTables(participants, matches, rules)
+    : [{ group: 0, matches: groupMatches, standings: computeStandings(participants.map((p) => p.id), groupMatches, rules) }];
+  const lots = matches.some((m) => m.stage !== "group" && isDecided(m))
+    ? []
+    : tables
+        .filter((g) => g.matches.length > 0 && g.matches.every(isDecided))
+        .flatMap((g) => [
+          ...g.standings.unresolvedTies.map((ids) => ({ group: g.group, ids, drawn: false })),
+          ...g.standings.lotTies.map((ids) => ({ group: g.group, ids, drawn: true })),
+        ]);
+
   let players: Player[] = [];
   if (isDraft) {
     const supabase = await createClient();
@@ -136,7 +155,7 @@ export default async function ManageTournamentPage({ params }: PageProps<"/[loca
           canSetWeight={staff?.role === "owner"}
           organizers={organizers}
           playoffBuilt={playoffMatches.length > 0}
-          bracketsStarted={matches.some((m) => m.stage !== "group" && isDecided(m))}
+          bracketsStarted={bracketsStarted}
           cancelHref={`/tournaments/${id}/manage`}
         />
       </details>
@@ -161,12 +180,31 @@ export default async function ManageTournamentPage({ params }: PageProps<"/[loca
                 <span className="min-w-0 flex-1">
                   <ParticipantLabel participant={p} locale={locale} />
                 </span>
+                {p.withdrawn && <span className="text-xs text-danger">{t("withdrawn")}</span>}
                 {p.player2 && <TeamNameEditor participant={p} save={updateTeamNames.bind(null, id, p.id)} />}
+                {tournament.status === "active" && (
+                  <WithdrawButton
+                    key={String(p.withdrawn)}
+                    name={participantName(p, locale)}
+                    withdrawn={p.withdrawn}
+                    action={(p.withdrawn ? reinstateParticipant : withdrawParticipant).bind(null, id, p.id)}
+                  />
+                )}
               </li>
             ))}
           </ul>
         )}
       </div>
+
+      {lots.map(({ group, ids, drawn }) => (
+        <LotEditor
+          key={ids.join() + drawn}
+          title={isGroups ? t("groupName", { letter: groupLetter(group) }) : t("lotTitle")}
+          names={ids.map((x) => ({ id: x, name: participantName(byId.get(x)!, locale) }))}
+          drawn={drawn}
+          save={setLots.bind(null, id)}
+        />
+      ))}
 
       <div className="card p-4">
         <StatusActions

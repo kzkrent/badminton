@@ -3,7 +3,8 @@ import { getTranslations, setRequestLocale } from "next-intl/server";
 import { Link } from "@/i18n/navigation";
 import { getStaff } from "@/lib/auth";
 import { loadTournament } from "@/lib/tournament-data";
-import { computeStandings } from "@/lib/standings";
+import { computeStandings, standingRules } from "@/lib/standings";
+import { RulesNote } from "@/components/RulesNote";
 import { TournamentHeader } from "@/components/TournamentHeader";
 import { ParticipantLabel } from "@/components/ParticipantLabel";
 import { StandingsTable } from "@/components/StandingsTable";
@@ -41,6 +42,7 @@ export default async function TournamentPage({ params }: PageProps<"/[locale]/to
   const standings = computeStandings(
     participants.map((p) => p.id),
     matches,
+    standingRules(tournament, participants),
   );
 
   const cover = photoUrl(tournament.cover_path, GALLERY_BUCKET);
@@ -90,9 +92,13 @@ export default async function TournamentPage({ params }: PageProps<"/[locale]/to
               <StandingsTable
                 rows={standings.rows}
                 unresolvedTies={standings.unresolvedTies}
+                lotTies={standings.lotTies}
                 participants={participants}
                 matches={matches}
               />
+              <div className="mt-2">
+                <RulesNote tournament={tournament} />
+              </div>
 
               <h2 className="mt-8 mb-3 text-lg font-semibold">{t("schedule")}</h2>
               <FilteredSchedule matches={matches} participants={participants} />

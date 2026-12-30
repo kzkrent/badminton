@@ -4,6 +4,7 @@ import { startTransition, useActionState, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { organizerName, type Organizer } from "@/lib/organizers";
 import { PlayoffSettingsEditor } from "./PlayoffSettingsEditor";
+import { ScoringEditor } from "./ScoringEditor";
 import { PlateSettingsEditor } from "./PlateSettingsEditor";
 import type { TournamentFormState } from "@/app/actions/tournaments";
 import { DISCIPLINES, isPreStart, type Tournament } from "@/lib/tournaments";
@@ -59,6 +60,8 @@ export function TournamentForm({
         ? tt("balanceCapError")
         : state.error === "weight"
           ? tt("weightError")
+          : state.error === "scoring"
+            ? tt("scoringError")
           : state.error === "endsBeforeStart"
             ? tt("endsBeforeStart")
           : state.error
@@ -308,6 +311,8 @@ export function TournamentForm({
             )}
             {balance && <p className="w-full text-xs text-muted">{tt("balanceCapHint")}</p>}
           </div>
+
+          <ScoringEditor scoring={t?.scoring ?? null} tieBreaks={t?.tie_breaks ?? null} />
         </div>
       </fieldset>
 

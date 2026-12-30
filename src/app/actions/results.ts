@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase/server";
 import { matchWinner, maxGames, validateMatch, type Game } from "@/lib/scoring";
 import { DEFAULT_PLATE_RULES, loserTarget, roundKey, rulesFor, winnerTarget, type PlayoffSettings } from "@/lib/playoff";
 import type { Stage } from "@/lib/stages";
+import { applyWithdrawals, undoWithdrawal, type WithdrawMatch } from "@/lib/withdraw";
 import type { MatchFormat, Tournament } from "@/lib/tournaments";
 
 export type ResultState = {
@@ -13,6 +14,8 @@ export type ResultState = {
   gameIndex?: number;
   saved?: number;
 };
+
+export type WithdrawState = { error?: "forbidden" | "generic" | "nextPlayed" };
 
 type Rules = { match_format: MatchFormat; game_target: number; balance: boolean; balance_cap: number | null };
 
@@ -22,6 +25,7 @@ type EditMatch = {
   home_id: string | null;
   away_id: string | null;
   stage: Stage;
+  group_no: number | null;
   tour: number;
   slot: number | null;
   games: Game[] | null;
@@ -35,7 +39,7 @@ async function loadForEdit(matchId: string) {
   const { data } = await supabase
     .from("matches")
     .select(
-      "id, tournament_id, home_id, away_id, stage, tour, slot, games, walkover_winner_id, tournament:tournaments(status, match_format, game_target, balance, balance_cap, playoff_settings, plate_settings, third_place)",
+      "id, tournament_id, home_id, away_id, stage, group_no, tour, slot, games, walkover_winner_id, tournament:tournaments(status, match_format, game_target, balance, balance_cap, playoff_settings, plate_settings, third_place)",
     )
     .eq("id", matchId)
     .maybeSingle();
@@ -89,7 +93,7 @@ async function feeds(ctx: Ctx) {
       .eq("tour", at!.round)
       .eq("slot", at!.slot)
       .maybeSingle();
-    if (data) out.push({ kind, side: at!.side, next: data as Omit<EditMatch, "stage" | "tour" | "slot" | "tournament_id"> });
+    if (data) out.push({ kind, side: at!.side, next: data as Omit<EditMatch, "stage" | "group_no" | "tour" | "slot" | "tournament_id"> });
   }
   return out;
 }
@@ -116,6 +120,88 @@ async function propagate(ctx: Ctx, winner: string | null): Promise<ResultState |
     if (error) return { error: "generic" };
   }
   return null;
+}
+
+type Db = Awaited<ReturnType<typeof createClient>>;
+
+/** Everything a withdrawal can touch. */
+async function loadWithdrawalData(supabase: Db, tournamentId: string) {
+  const [{ data: ms }, { data: ps }, { data: t }] = await Promise.all([
+    supabase
+      .from("matches")
+      .select("id, stage, tour, slot, home_id, away_id, games, walkover_winner_id, withdrawal")
+      .eq("tournament_id", tournamentId)
+      .order("tour")
+      .order("position"),
+    supabase.from("participants").select("id").eq("tournament_id", tournamentId).eq("withdrawn", true),
+    supabase.from("tournaments").select("status, third_place").eq("id", tournamentId).maybeSingle(),
+  ]);
+  return {
+    matches: (ms ?? []) as WithdrawMatch[],
+    withdrawn: new Set((ps ?? []).map((p) => p.id as string)),
+    tournament: t as Pick<Tournament, "status" | "third_place"> | null,
+  };
+}
+
+async function writeMatches(supabase: Db, changed: WithdrawMatch[]) {
+  for (const { id, home_id, away_id, walkover_winner_id, withdrawal } of changed) {
+    const { error } = await supabase.from("matches").update({ home_id, away_id, walkover_winner_id, withdrawal }).eq("id", id);
+    if (error) return false;
+  }
+  return true;
+}
+
+/** Gives walkovers against everyone who withdrew, following the bracket. */
+async function settleWithdrawals(supabase: Db, tournamentId: string) {
+  const { matches, withdrawn, tournament } = await loadWithdrawalData(supabase, tournamentId);
+  if (!withdrawn.size || !tournament) return true;
+  return writeMatches(supabase, applyWithdrawals(matches, withdrawn, tournament.third_place));
+}
+
+/** A changed group result voids the lots drawn in that group (or league). */
+async function voidLots({ supabase, match }: Ctx) {
+  if (match.stage !== "group") return;
+  let query = supabase.from("participants").update({ lot: null }).eq("tournament_id", match.tournament_id).not("lot", "is", null);
+  if (match.group_no !== null) query = query.eq("group_no", match.group_no);
+  await query;
+}
+
+/** Withdraws a participant: results so far stay, every unplayed match is lost by walkover (SPEC 5.4). */
+export async function withdrawParticipant(tournamentId: string, participantId: string): Promise<WithdrawState> {
+  if (!(await getStaff())) return { error: "forbidden" };
+  const supabase = await createClient();
+  const { tournament } = await loadWithdrawalData(supabase, tournamentId);
+  if (tournament?.status !== "active") return { error: "forbidden" };
+  const { data, error } = await supabase
+    .from("participants")
+    .update({ withdrawn: true })
+    .eq("id", participantId)
+    .eq("tournament_id", tournamentId)
+    .select("id");
+  if (error || !data?.length) return { error: "generic" };
+  const ok = await settleWithdrawals(supabase, tournamentId);
+  revalidatePath("/[locale]", "layout");
+  return ok ? {} : { error: "generic" };
+}
+
+/** Takes a withdrawal back, unless a real result already followed from it. */
+export async function reinstateParticipant(tournamentId: string, participantId: string): Promise<WithdrawState> {
+  if (!(await getStaff())) return { error: "forbidden" };
+  const supabase = await createClient();
+  const { tournament, matches } = await loadWithdrawalData(supabase, tournamentId);
+  if (tournament?.status !== "active") return { error: "forbidden" };
+  const changed = undoWithdrawal(matches, participantId, tournament.third_place);
+  if (!changed) return { error: "nextPlayed" };
+  const { error } = await supabase
+    .from("participants")
+    .update({ withdrawn: false })
+    .eq("id", participantId)
+    .eq("tournament_id", tournamentId);
+  if (error || !(await writeMatches(supabase, changed))) return { error: "generic" };
+  // Others who withdrew may meet the returned participant's opponents again.
+  const ok = await settleWithdrawals(supabase, tournamentId);
+  revalidatePath("/[locale]", "layout");
+  return ok ? {} : { error: "generic" };
 }
 
 export async function saveResult(matchId: string, prev: ResultState, fd: FormData): Promise<ResultState> {
@@ -150,8 +236,11 @@ export async function saveResult(matchId: string, prev: ResultState, fd: FormDat
     const blocked = await propagate(ctx, matchWinner({ ...match, ...update }));
     if (blocked) return blocked;
   }
-  const { error } = await supabase.from("matches").update(update).eq("id", matchId);
+  const { error } = await supabase.from("matches").update({ ...update, withdrawal: false }).eq("id", matchId);
   if (error) return { error: "generic" };
+  await voidLots(ctx);
+  // The next opponent may have withdrawn already.
+  if (match.stage !== "group" && !(await settleWithdrawals(supabase, match.tournament_id))) return { error: "generic" };
   revalidatePath("/[locale]", "layout"); // home shows recent results
   return { saved: (prev.saved ?? 0) + 1 };
 }
@@ -163,7 +252,8 @@ export async function clearResult(matchId: string): Promise<ResultState> {
     const blocked = await propagate(ctx, null);
     if (blocked) return blocked;
   }
-  await ctx.supabase.from("matches").update({ games: null, walkover_winner_id: null }).eq("id", matchId);
+  await ctx.supabase.from("matches").update({ games: null, walkover_winner_id: null, withdrawal: false }).eq("id", matchId);
+  await voidLots(ctx);
   revalidatePath("/[locale]", "layout"); // home shows recent results
   return {};
 }

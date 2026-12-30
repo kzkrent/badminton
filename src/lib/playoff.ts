@@ -1,3 +1,4 @@
+import { DEFAULT_TIE_BREAKS, type TieBreak } from "./standings";
 import type { MatchFormat } from "./tournaments";
 
 /** Rules of one playoff round: always "best of three" (a draw is impossible). */
@@ -173,27 +174,59 @@ export type GroupRow = {
   points: number;
   diff: number;
   against: number;
+  scored: number;
 };
-
-const byGroupPerformance = (a: GroupRow, b: GroupRow) =>
-  a.place - b.place || b.points - a.points || b.diff - a.diff || a.against - b.against || a.group - b.group;
 
 const perMatch = (x: number, played: number) => (played ? x / played : 0);
 
+/** Compares participants of different groups by the tournament's criteria; head-to-head can't apply. */
+const byCriteria = (tieBreaks: TieBreak[], value: (x: number, r: GroupRow) => number) => (a: GroupRow, b: GroupRow) => {
+  for (const c of tieBreaks) {
+    const d =
+      c === "diff"
+        ? value(b.diff, b) - value(a.diff, a)
+        : c === "scored"
+          ? value(b.scored, b) - value(a.scored, a)
+          : c === "conceded"
+            ? value(a.against, a) - value(b.against, b)
+            : 0;
+    if (d) return d;
+  }
+  return 0;
+};
+
+/** Rows without withdrawn participants: those below move up a place, so the next one advances. */
+export function eligibleRows(rows: GroupRow[], withdrawn: Set<string>): GroupRow[] {
+  const taken = new Map<number, number>();
+  return [...rows]
+    .sort((a, b) => a.place - b.place)
+    .filter((r) => !withdrawn.has(r.id))
+    .map((r) => {
+      const place = (taken.get(r.group) ?? 0) + 1;
+      taken.set(r.group, place);
+      return { ...r, place };
+    });
+}
+
 /**
  * Candidates to fill the bracket (SPEC 5.6): the next places after the direct qualifiers, tier by tier
- * (all 3rd places, then 4th…), within a tier by points, shuttle difference and conceded **per match**
+ * (all 3rd places, then 4th…), within a tier by points and the tie-break criteria **per match**
  * (groups differ in size). Full ties are broken by `tiebreak` (random at the draw), else by group.
  */
-export function rankWildcards(rows: GroupRow[], advance: number, tiebreak?: Map<string, number>): GroupRow[] {
+export function rankWildcards(
+  rows: GroupRow[],
+  advance: number,
+  tiebreak?: Map<string, number>,
+  criteria: TieBreak[] = DEFAULT_TIE_BREAKS,
+): GroupRow[] {
+  const compare = byCriteria(criteria, (x, r) => perMatch(x, r.played));
   return rows
     .filter((r) => r.place > advance)
     .sort(
       (a, b) =>
         a.place - b.place ||
         perMatch(b.points, b.played) - perMatch(a.points, a.played) ||
-        perMatch(b.diff, b.played) - perMatch(a.diff, a.played) ||
-        perMatch(a.against, a.played) - perMatch(b.against, b.played) ||
+        compare(a, b) ||
         (tiebreak ? (tiebreak.get(a.id) ?? 0) - (tiebreak.get(b.id) ?? 0) : 0) ||
         a.group - b.group,
     );
@@ -204,19 +237,33 @@ export const wildcardCount = (direct: number, available: number) =>
   Math.max(0, Math.min(nextPowerOfTwo(direct) - direct, available));
 
 /**
- * Seeds: all group winners first, then runners-up, …; within a tier by points, difference, conceded.
+ * Seeds: all group winners first, then runners-up, …; within a tier by points and the tie-break criteria.
  * With `fill`, the best of the next places complete the bracket and are seeded after everyone else.
  */
-export function seedQualifiers(rows: GroupRow[], advance: number, fill = false, tiebreak?: Map<string, number>): Qualifier[] {
-  const direct = rows.filter((r) => r.place <= advance).sort(byGroupPerformance);
-  const ranked = fill ? rankWildcards(rows, advance, tiebreak) : [];
+export function seedQualifiers(
+  rows: GroupRow[],
+  advance: number,
+  fill = false,
+  tiebreak?: Map<string, number>,
+  criteria: TieBreak[] = DEFAULT_TIE_BREAKS,
+): Qualifier[] {
+  const compare = byCriteria(criteria, (x) => x);
+  const direct = rows
+    .filter((r) => r.place <= advance)
+    .sort((a, b) => a.place - b.place || b.points - a.points || compare(a, b) || a.group - b.group);
+  const ranked = fill ? rankWildcards(rows, advance, tiebreak, criteria) : [];
   const extra = ranked.slice(0, wildcardCount(direct.length, ranked.length));
   return [...direct, ...extra].map((r) => ({ id: r.id, group: r.group }));
 }
 
 /** Seeds of bracket B: everyone outside the playoff, compared like the candidates for extra places. */
-export const seedPlate = (rows: GroupRow[], qualified: Set<string>, tiebreak?: Map<string, number>): Qualifier[] =>
-  rankWildcards(rows.filter((r) => !qualified.has(r.id)), 0, tiebreak).map((r) => ({ id: r.id, group: r.group }));
+export const seedPlate = (
+  rows: GroupRow[],
+  qualified: Set<string>,
+  tiebreak?: Map<string, number>,
+  criteria?: TieBreak[],
+): Qualifier[] =>
+  rankWildcards(rows.filter((r) => !qualified.has(r.id)), 0, tiebreak, criteria).map((r) => ({ id: r.id, group: r.group }));
 
 /** Places for those who didn't reach the playoff: each group-place tier shares a range after the qualifiers. */
 export function groupOutPlaces(rows: GroupRow[], qualified: Set<string>): Map<string, string> {

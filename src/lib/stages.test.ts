@@ -79,7 +79,7 @@ describe("bracket B", () => {
   });
 
   it("seeds by group place, then per match", () => {
-    const row = (id: string, group: number, place: number, played: number, points: number) => ({ id, group, place, played, points, diff: 0, against: 0 });
+    const row = (id: string, group: number, place: number, played: number, points: number) => ({ id, group, place, played, points, diff: 0, against: 0, scored: 0 });
     const seeds = seedPlate([row("a", 1, 4, 3, 3), row("b", 1, 3, 3, 3), row("c", 2, 3, 2, 3), row("in", 1, 1, 3, 9)], new Set(["in"]));
     expect(seeds.map((s) => s.id)).toEqual(["c", "b", "a"]);
   });

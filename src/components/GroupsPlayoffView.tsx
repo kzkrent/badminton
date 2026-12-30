@@ -2,12 +2,15 @@ import { getTranslations } from "next-intl/server";
 import { groupLetter } from "@/lib/groups";
 import {
   byPlaceLabel,
+  eligibleRows,
   rankWildcards,
   seedQualifiers,
   wildcardCount,
 } from "@/lib/playoff";
 import { bracketMembers, finalPlaces, groupRows as rowsOf, groupTables, inStage } from "@/lib/stages";
 import type { Match, Participant, Tournament } from "@/lib/tournaments";
+import { standingRules } from "@/lib/standings";
+import { RulesNote } from "./RulesNote";
 import { StandingsTable } from "./StandingsTable";
 import { ScheduleView } from "./ScheduleView";
 import { Bracket } from "./Bracket";
@@ -23,15 +26,18 @@ export async function GroupsPlayoffView({ tournament, participants, matches, loc
   const advance = tournament.advance_per_group ?? 1;
   const playoff = inStage(matches, "playoff");
   const plate = inStage(matches, "plate");
-  const tables = groupTables(participants, matches);
-  const groupRows = rowsOf(tables);
+  const rules = standingRules(tournament, participants);
+  const tables = groupTables(participants, matches, rules);
+  // Withdrawn participants free their place for the next one.
+  const groupRows = eligibleRows(rowsOf(tables), new Set(participants.filter((p) => p.withdrawn).map((p) => p.id)));
 
   // Who reaches the playoff: once built — whoever is in it; before — the projection from the current tables.
   const qualified = playoff.length
     ? bracketMembers(playoff)
-    : new Set(seedQualifiers(groupRows, advance, tournament.fill_bracket).map((q) => q.id));
+    : new Set(seedQualifiers(groupRows, advance, tournament.fill_bracket, undefined, rules.tieBreaks).map((q) => q.id));
+  const direct = new Set(groupRows.filter((r) => r.place <= advance && qualified.has(r.id)).map((r) => r.id));
   const wildcards = new Set(groupRows.filter((r) => r.place > advance && qualified.has(r.id)).map((r) => r.id));
-  const candidates = tournament.fill_bracket ? rankWildcards(groupRows, advance) : [];
+  const candidates = tournament.fill_bracket ? rankWildcards(groupRows, advance, undefined, rules.tieBreaks) : [];
   const extraSpots = tournament.fill_bracket
     ? wildcardCount(groupRows.filter((r) => r.place <= advance).length, candidates.length)
     : 0;
@@ -44,7 +50,8 @@ export async function GroupsPlayoffView({ tournament, participants, matches, loc
         unresolvedTies={standings.unresolvedTies}
         participants={parts}
         matches={ms}
-        qualify={advance}
+        lotTies={standings.lotTies}
+        direct={direct}
         wildcards={wildcards}
       />
       <details>
@@ -61,6 +68,7 @@ export async function GroupsPlayoffView({ tournament, participants, matches, loc
   const lastTier = candidates[Math.max(0, extraSpots - 1)]?.place ?? 0;
   const race = extraSpots > 0 ? candidates.filter((r) => r.place <= lastTier) : [];
   const fmt = (x: number) => (Math.round(x * 100) / 100).toString();
+  const byScored = rules.tieBreaks.includes("scored");
   const raceTable = race.length > 0 && (
     <section className="space-y-2">
       <h3 className="text-lg font-semibold">{t("wildcardTable")}</h3>
@@ -78,7 +86,7 @@ export async function GroupsPlayoffView({ tournament, participants, matches, loc
                 {ts("diff")} / {t("perMatch")}
               </th>
               <th className="hidden px-2 py-2 text-center font-medium sm:table-cell">
-                {ts("against")} / {t("perMatch")}
+                {ts(byScored ? "for" : "against")} / {t("perMatch")}
               </th>
             </tr>
           </thead>
@@ -103,7 +111,7 @@ export async function GroupsPlayoffView({ tournament, participants, matches, loc
                   </td>
                   <td className="px-2 py-2 text-center tabular-nums">{fmt(pm(r.points))}</td>
                   <td className="px-2 py-2 text-center tabular-nums">{fmt(pm(r.diff))}</td>
-                  <td className="hidden px-2 py-2 text-center tabular-nums sm:table-cell">{fmt(pm(r.against))}</td>
+                  <td className="hidden px-2 py-2 text-center tabular-nums sm:table-cell">{fmt(pm(byScored ? r.scored : r.against))}</td>
                 </tr>
               );
             })}
@@ -127,7 +135,7 @@ export async function GroupsPlayoffView({ tournament, participants, matches, loc
   );
 
   // Final places once the playoff has started.
-  const places = [...finalPlaces(participants, matches)].sort(([, a], [, b]) => byPlaceLabel(a, b));
+  const places = [...finalPlaces(participants, matches, rules)].sort(([, a], [, b]) => byPlaceLabel(a, b));
 
   const playoffContent = playoff.length ? (
     <div className="space-y-8">
@@ -174,7 +182,10 @@ export async function GroupsPlayoffView({ tournament, participants, matches, loc
           label: t("tabGroups"),
           content: (
             <div className="space-y-10">
-              {legend}
+              <div className="space-y-2">
+                {legend}
+                <RulesNote tournament={tournament} />
+              </div>
               {groups}
               {raceTable}
             </div>

@@ -45,7 +45,8 @@ function ActionButton({
       : state.error === "tooFew" ||
           state.error === "hasResults" ||
           state.error === "groupsNotFinished" ||
-          state.error === "playoffHasResults"
+          state.error === "playoffHasResults" ||
+          state.error === "needLot"
         ? t(`err_${state.error}`)
         : te(state.error);
 

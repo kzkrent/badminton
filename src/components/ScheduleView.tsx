@@ -21,7 +21,7 @@ export function MatchScore({ match }: { match: Match }) {
           <span className={h > a ? "font-semibold" : ""}>{h}</span>:<span className={a > h ? "font-semibold" : ""}>{a}</span>
         </span>
       ))}
-      {match.walkover_winner_id && <span className="ml-1 text-muted">({ts("walkoverShort")})</span>}
+      {match.walkover_winner_id && <span className="ml-1 text-muted">({ts(match.withdrawal ? "withdrawalShort" : "walkoverShort")})</span>}
     </span>
   );
 }

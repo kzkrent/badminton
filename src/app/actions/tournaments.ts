@@ -6,12 +6,13 @@ import { redirect } from "@/i18n/navigation";
 import { getStaff } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { roundRobin } from "@/lib/schedule";
-import { buildPlayoff, ROUND_KEYS, seedPlate, seedQualifiers, type PlayoffSettings, type Qualifier, type RoundRules } from "@/lib/playoff";
+import { buildPlayoff, eligibleRows, ROUND_KEYS, seedPlate, seedQualifiers, type PlayoffSettings, type Qualifier, type RoundRules } from "@/lib/playoff";
 import { shuffle, snakeGroups, validateGroups, type GroupSetupError } from "@/lib/groups";
 import { groupRows, groupTables, type Stage } from "@/lib/stages";
 import { pairCategory, START_RATING } from "@/lib/rating";
 import { loadRatings } from "@/lib/rating-data";
-import type { MatchLike } from "@/lib/scoring";
+import { validPoints, type MatchLike, type PointRules } from "@/lib/scoring";
+import { standingRules, TIE_BREAKS, type TieBreak } from "@/lib/standings";
 import { GALLERY_BUCKET } from "@/lib/supabase/env";
 import {
   DISCIPLINES,
@@ -24,14 +25,14 @@ import {
 } from "@/lib/tournaments";
 
 export type TournamentFormState = {
-  error?: "forbidden" | "generic" | "nameRequired" | "balanceCap" | "weight" | "endsBeforeStart";
+  error?: "forbidden" | "generic" | "nameRequired" | "balanceCap" | "weight" | "endsBeforeStart" | "scoring";
 };
 export type ParticipantFormState = {
   error?: "forbidden" | "generic" | "notDraft" | "alreadyIn" | LineupError;
   ok?: number;
 };
 export type StatusActionState = {
-  error?: "forbidden" | "generic" | "tooFew" | "hasResults" | "groupsSetup" | "groupsNotFinished" | "playoffHasResults";
+  error?: "forbidden" | "generic" | "tooFew" | "hasResults" | "groupsSetup" | "groupsNotFinished" | "playoffHasResults" | "needLot";
   groupError?: GroupSetupError;
 };
 
@@ -102,6 +103,16 @@ export async function saveTournament(
     const n = Number(v);
     return Number.isInteger(n) && n >= lo && n <= hi ? n : dflt;
   };
+  // Points and tie-breaks (SPEC 6.2–6.3); a locked form doesn't send them.
+  let table: { scoring: PointRules; tie_breaks: TieBreak[] } | null = null;
+  if (fd.has("pt_win20")) {
+    const n = (key: string) => Number(text(fd, key) ?? NaN);
+    const scoring = { win20: n("pt_win20"), win21: n("pt_win21"), loss12: n("pt_loss12"), draw11: n("pt_draw11") };
+    if (!validPoints(scoring)) return { error: "scoring" };
+    const picked = TIE_BREAKS.map((_, i) => String(fd.get(`tb_${i}`) ?? ""));
+    table = { scoring, tie_breaks: [...new Set(picked)].filter((c): c is TieBreak => TIE_BREAKS.some((x) => x === c)) };
+  }
+
   const seeding = String(fd.get("group_seeding"));
   const settings: Record<string, unknown> = {
     type: isGroups ? "groups_playoff" : "league",
@@ -113,6 +124,7 @@ export async function saveTournament(
     balance_cap: balance ? cap : null,
     groups_count: isGroups ? clamp(fd.get("groups_count"), 2, 8, 2) : null,
     advance_per_group: isGroups ? clamp(fd.get("advance_per_group"), 1, 8, 2) : null,
+    ...(table ?? {}),
     group_seeding: isGroups ? (["rating", "random", "manual"].includes(seeding) ? seeding : "rating") : null,
   };
 
@@ -200,6 +212,7 @@ export async function saveTournament(
       .select("id", { count: "exact", head: true })
       .eq("tournament_id", id)
       .neq("stage", "group")
+      .eq("withdrawal", false)
       .or("games.not.is.null,walkover_winner_id.not.is.null");
     if (!played) patch = { ...patch, ...plate };
   }
@@ -414,28 +427,33 @@ export async function buildPlayoffStage(id: string): Promise<StatusActionState> 
   const supabase = await createClient();
   const { data: t } = await supabase
     .from("tournaments")
-    .select("status, type, advance_per_group, third_place, fill_bracket, plate")
+    .select("status, type, advance_per_group, third_place, fill_bracket, plate, scoring, tie_breaks")
     .eq("id", id)
     .maybeSingle();
   if (!t || t.status !== "active" || t.type !== "groups_playoff") return { error: "forbidden" };
 
   const [{ data: ms }, { data: ps }] = await Promise.all([
-    supabase.from("matches").select("id, stage, group_no, home_id, away_id, games, walkover_winner_id").eq("tournament_id", id),
-    supabase.from("participants").select("id, group_no").eq("tournament_id", id),
+    supabase.from("matches").select("id, stage, group_no, home_id, away_id, games, walkover_winner_id, withdrawal").eq("tournament_id", id),
+    supabase.from("participants").select("id, group_no, withdrawn, lot").eq("tournament_id", id),
   ]);
-  const matches = (ms ?? []) as (MatchLike & { id: string; stage: Stage; group_no: number | null })[];
+  const matches = (ms ?? []) as (MatchLike & { id: string; withdrawal: boolean; stage: Stage; group_no: number | null })[];
   const groupMatches = matches.filter((m) => m.stage === "group");
   if (groupMatches.some((m) => !m.games?.length && !m.walkover_winner_id)) return { error: "groupsNotFinished" };
-  if (matches.some((m) => m.stage !== "group" && (m.games?.length || m.walkover_winner_id))) {
+  if (matches.some((m) => m.stage !== "group" && !m.withdrawal && (m.games?.length || m.walkover_winner_id))) {
     return { error: "playoffHasResults" };
   }
 
-  const participants = (ps ?? []) as { id: string; group_no: number | null }[];
-  const rows = groupRows(groupTables(participants, matches));
+  const participants = (ps ?? []) as { id: string; group_no: number | null; withdrawn: boolean; lot: number | null }[];
+  const withdrawn = new Set(participants.filter((p) => p.withdrawn).map((p) => p.id));
+  const rules = standingRules({ scoring: t.scoring, tie_breaks: t.tie_breaks }, participants);
+  const tables = groupTables(participants, matches, rules);
+  const tied = tables.flatMap((g) => g.standings.unresolvedTies);
+  if (tied.some((ids) => ids.filter((x) => !withdrawn.has(x)).length > 1)) return { error: "needLot" };
+  const rows = eligibleRows(groupRows(tables), withdrawn);
 
   // Full ties among candidates for the extra places are drawn at random once, here.
   const draw = new Map(rows.map((r) => [r.id, Math.random()]));
-  const seeded = seedQualifiers(rows, t.advance_per_group as number, t.fill_bracket as boolean, draw);
+  const seeded = seedQualifiers(rows, t.advance_per_group as number, t.fill_bracket as boolean, draw, rules.tieBreaks);
   if (seeded.length < 2) return { error: "tooFew" };
   const bracket = (stage: Stage, seeds: Qualifier[]) =>
     buildPlayoff(seeds, t.third_place as boolean).map((m) => ({
@@ -447,7 +465,7 @@ export async function buildPlayoffStage(id: string): Promise<StatusActionState> 
       home_id: m.home,
       away_id: m.away,
     }));
-  const plateSeeds = t.plate ? seedPlate(rows, new Set(seeded.map((q) => q.id)), draw) : [];
+  const plateSeeds = t.plate ? seedPlate(rows, new Set(seeded.map((q) => q.id)), draw, rules.tieBreaks) : [];
 
   await supabase.from("matches").delete().eq("tournament_id", id).neq("stage", "group");
   const { error } = await supabase
@@ -455,6 +473,31 @@ export async function buildPlayoffStage(id: string): Promise<StatusActionState> 
     .insert([...bracket("playoff", seeded), ...(plateSeeds.length >= 2 ? bracket("plate", plateSeeds) : [])]);
   if (error) return { error: "generic" };
   revalidate(id);
+  return {};
+}
+
+/** Records a draw of lots among fully tied participants, best first (SPEC 6.3). */
+export async function setLots(tournamentId: string, ids: string[]): Promise<StatusActionState> {
+  const staff = await getStaff();
+  if (!staff) return { error: "forbidden" };
+  const { supabase, tournament } = await loadTournament(tournamentId);
+  if (!tournament || !(tournament.status === "active" || (tournament.status === "finished" && staff.role === "owner"))) {
+    return { error: "forbidden" };
+  }
+  if (ids.length < 2 || new Set(ids).size !== ids.length) return { error: "generic" };
+  // The bracket is seeded from these places: no changes once it is being played.
+  const { count: played } = await supabase
+    .from("matches")
+    .select("id", { count: "exact", head: true })
+    .eq("tournament_id", tournamentId)
+    .neq("stage", "group")
+    .or("games.not.is.null,walkover_winner_id.not.is.null");
+  if (played) return { error: "forbidden" };
+  for (const [i, pid] of ids.entries()) {
+    const { error } = await supabase.from("participants").update({ lot: i + 1 }).eq("id", pid).eq("tournament_id", tournamentId);
+    if (error) return { error: "generic" };
+  }
+  revalidate(tournamentId);
   return {};
 }
 

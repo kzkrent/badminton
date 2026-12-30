@@ -1,6 +1,6 @@
 import { createClient } from "./supabase/server";
 import { addMatches, emptyRecord, type PlayerRecord } from "./player-stats";
-import { computeStandings } from "./standings";
+import { computeStandings, standingRules } from "./standings";
 import { finalPlaces } from "./stages";
 import {
   MATCH_COLUMNS,
@@ -51,20 +51,21 @@ export async function loadPlayerHistory(playerId: string) {
   const [{ data: ts }, { data: ms }, { data: ps }] = await Promise.all([
     supabase.from("tournaments").select(TOURNAMENT_COLUMNS).in("id", tournamentIds).in("status", ["active", "finished"]),
     supabase.from("matches").select(`tournament_id, ${MATCH_COLUMNS}`).in("tournament_id", tournamentIds),
-    supabase.from("participants").select("id, tournament_id, group_no").in("tournament_id", tournamentIds),
+    supabase.from("participants").select("id, tournament_id, group_no, lot").in("tournament_id", tournamentIds),
   ]);
   const matches = (ms ?? []) as (Match & { tournament_id: string })[];
-  const allParticipants = (ps ?? []) as { id: string; tournament_id: string; group_no: number | null }[];
+  const allParticipants = (ps ?? []) as { id: string; tournament_id: string; group_no: number | null; lot: number | null }[];
 
   const total = emptyRecord();
   const history: PlayerTournament[] = ((ts ?? []) as Tournament[]).map((tournament) => {
     const participant = mine.find((p) => p.tournament_id === tournament.id)!;
     const tMatches = matches.filter((m) => m.tournament_id === tournament.id);
     const members = allParticipants.filter((p) => p.tournament_id === tournament.id);
+    const rules = standingRules(tournament, members);
     const place =
       tournament.type === "groups_playoff"
-        ? finalPlaces(members, tMatches).get(participant.id)
-        : computeStandings(members.map((p) => p.id), tMatches).rows.find((r) => r.id === participant.id)?.place;
+        ? finalPlaces(members, tMatches, rules).get(participant.id)
+        : computeStandings(members.map((p) => p.id), tMatches, rules).rows.find((r) => r.id === participant.id)?.place;
     const record = addMatches(emptyRecord(), participant.id, tMatches);
     addMatches(total, participant.id, tMatches);
     return {

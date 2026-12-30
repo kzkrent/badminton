@@ -5,7 +5,7 @@ import { createClient } from "@/lib/supabase/server";
 import { fullName, PLAYER_COLUMNS, type Player } from "@/lib/players";
 import { MIN_RANKED_MATCHES, RATING_CATEGORIES } from "@/lib/rating";
 import { loadRatings } from "@/lib/rating-data";
-import { computeStandings } from "@/lib/standings";
+import { computeStandings, standingRules } from "@/lib/standings";
 import {
   MATCH_COLUMNS,
   PARTICIPANT_COLUMNS,
@@ -147,7 +147,7 @@ export default async function HomePage({ params }: PageProps<"/[locale]">) {
               const parts = focusParticipants.filter((p) => p.tournament_id === x.id);
               const ms = liveMatches.filter((m) => m.tournament_id === x.id);
               const played = ms.filter((m) => m.games || m.walkover_winner_id).length;
-              const leaderRow = computeStandings(parts.map((p) => p.id), ms).rows[0];
+              const leaderRow = computeStandings(parts.map((p) => p.id), ms, standingRules(x, parts)).rows[0];
               const leader = x.type === "league" && leaderRow?.place ? parts.find((p) => p.id === leaderRow.id) : undefined;
               return (
                 <li key={x.id}>
