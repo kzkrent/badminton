@@ -349,7 +349,8 @@
     "previewWinner": "winner of pair {n}",
     "previewLoser": "loser of semifinal {n}",
     "restShort": "place {place}, left {n}",
-    "previewRest": "“Place {place}, left” are those who finished on place {place} in their group but didn't reach the playoff as one of the best. Who they are is settled after the groups."
+    "previewRest": "“Place {place}, left” are those who finished on place {place} in their group but didn't reach the playoff as one of the best. Who they are is settled after the groups.",
+    "regulations": "Regulations"
   },
   "results": {
     "title": "Enter results",
@@ -507,5 +508,19 @@
     "team2": "Team 2",
     "total": "Result",
     "rounds": "Rounds"
+  },
+  "regulations": {
+    "title": "Tournament regulations",
+    "back": "To the tournament",
+    "print": "Print",
+    "general": "General rules",
+    "date": "Date",
+    "venue": "Venue",
+    "organizer": "Organizer",
+    "edit": "Edit the general rules",
+    "editHint": "These rules are shown in every tournament. One rule per line, numbers are added automatically. Change both languages. Clearing a field brings back the original text.",
+    "textRu": "General rules (Russian)",
+    "textEn": "General rules (English)",
+    "saved": "Saved"
   }
 }

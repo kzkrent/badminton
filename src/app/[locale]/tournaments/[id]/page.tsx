@@ -57,11 +57,18 @@ export default async function TournamentPage({ params }: PageProps<"/[locale]/to
       )}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <TournamentHeader tournament={tournament} locale={locale} />
-        {staff && (
-          <Link href={`/tournaments/${id}/manage`} className="btn-secondary">
-            {t("manage")}
-          </Link>
-        )}
+        <div className="mb-6 flex flex-wrap gap-2">
+          {tournament.status !== "finished" && (
+            <Link href={`/tournaments/${id}/regulations`} className="btn-secondary">
+              {t("regulations")}
+            </Link>
+          )}
+          {staff && (
+            <Link href={`/tournaments/${id}/manage`} className="btn-secondary">
+              {t("manage")}
+            </Link>
+          )}
+        </div>
       </div>
 
       {isPreStart(tournament.status) ? (
